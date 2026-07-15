@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.py[cod]
+.Python
+*.egg-info/
+dist/
+.venv/
+venv/
+
+# Electron build output
+packages/electron-player/out/
+packages/electron-player/dist/
+
+# Whisper model cache (large, download on demand)
+~/.cache/huggingface/
+packages/whisper-transcriber/.cache/
+
+# Generated metadata files (keep out of repo by default, they're large)
+*.sentences.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Environment
+.env
+.env.local

@@ -1,0 +1,428 @@
+/* ─────────────────────────────────────────────────────────────────────────────
+   sentence-player — renderer styles
+   Design: dark glassmorphism, premium, animated
+───────────────────────────────────────────────────────────────────────────── */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+/* ── Reset & base ─────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg-base:       #0d0d0f;
+  --bg-surface:    rgba(255,255,255,0.04);
+  --bg-glass:      rgba(255,255,255,0.07);
+  --bg-glass-hover:rgba(255,255,255,0.11);
+  --border:        rgba(255,255,255,0.10);
+  --border-active: rgba(139,92,246,0.60);
+
+  --accent:        #8b5cf6;          /* violet */
+  --accent-dim:    rgba(139,92,246,0.25);
+  --accent-glow:   rgba(139,92,246,0.45);
+
+  --text-primary:  #f0f0f5;
+  --text-secondary:#9ca3af;
+  --text-muted:    #4b5563;
+
+  --seg-color:     rgba(139,92,246,0.70);
+  --seg-active:    #8b5cf6;
+
+  --radius-sm:     6px;
+  --radius-md:     12px;
+  --radius-lg:     18px;
+
+  --shadow-glass:  0 8px 32px rgba(0,0,0,0.5), 0 1px 0 rgba(255,255,255,0.06) inset;
+  --shadow-glow:   0 0 24px var(--accent-glow);
+
+  --transition:    200ms cubic-bezier(0.4,0,0.2,1);
+}
+
+html, body {
+  height: 100%;
+  font-family: 'Inter', system-ui, sans-serif;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Layout ───────────────────────────────────────────────────────────────── */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+/* ── Title bar (macOS traffic light space) ───────────────────────────────── */
+#titlebar {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  padding: 0 80px 0 16px;
+  -webkit-app-region: drag;
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+#titlebar .title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+#titlebar .btn-open {
+  -webkit-app-region: no-drag;
+  background: var(--bg-glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: inherit;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+#titlebar .btn-open:hover {
+  background: var(--bg-glass-hover);
+  color: var(--text-primary);
+}
+
+/* ── Video area ───────────────────────────────────────────────────────────── */
+#video-container {
+  flex: 1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  overflow: hidden;
+}
+
+#video-container video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* ── Empty state (drop zone) ─────────────────────────────────────────────── */
+#empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  pointer-events: none;
+}
+
+#empty-state.hidden { display: none; }
+
+#empty-state .icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  animation: float 3s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50%       { transform: translateY(-8px); }
+}
+
+#empty-state h2 {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+#empty-state p {
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 1.6;
+}
+
+#empty-state kbd {
+  background: var(--bg-glass);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+/* ── Subtitle overlay ────────────────────────────────────────────────────── */
+#subtitle-overlay {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 80%;
+  background: rgba(0,0,0,0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: var(--radius-md);
+  padding: 10px 20px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: center;
+  color: #fff;
+  pointer-events: none;
+  transition: opacity var(--transition), transform var(--transition);
+  white-space: pre-wrap;
+}
+
+#subtitle-overlay.hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(6px);
+  pointer-events: none;
+}
+
+#subtitle-overlay.no-meta {
+  color: var(--text-muted);
+  font-style: italic;
+  font-size: 13px;
+}
+
+/* ── Controls panel ───────────────────────────────────────────────────────── */
+#controls {
+  flex-shrink: 0;
+  padding: 12px 20px 16px;
+  background: var(--bg-base);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Segment progress bar */
+#progress-bar-wrap {
+  position: relative;
+  height: 28px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+
+#progress-bg {
+  position: absolute;
+  inset: 10px 0;
+  background: rgba(255,255,255,0.08);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), #a78bfa);
+  border-radius: 4px;
+  width: 0%;
+  transition: width 0.1s linear;
+}
+
+/* Segment tick marks on the bar */
+#segment-ticks {
+  position: absolute;
+  inset: 10px 0;
+  pointer-events: none;
+}
+
+.seg-tick {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 100%;
+  background: var(--seg-color);
+  border-radius: 1px;
+  opacity: 0.7;
+}
+
+/* Playhead thumb */
+#progress-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 3px var(--accent), var(--shadow-glow);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: left 0.1s linear;
+}
+
+/* Time display */
+#time-display {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  position: absolute;
+  right: 0;
+  top: -16px;
+}
+
+/* Button row */
+#btn-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* ── Control buttons ─────────────────────────────────────────────────────── */
+.ctrl-btn {
+  background: var(--bg-glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background var(--transition),
+    color var(--transition),
+    transform var(--transition),
+    box-shadow var(--transition);
+}
+
+.ctrl-btn:hover {
+  background: var(--bg-glass-hover);
+  color: var(--text-primary);
+}
+
+.ctrl-btn:active {
+  transform: scale(0.92);
+}
+
+/* Sizes */
+.ctrl-btn.sm { width: 36px; height: 36px; font-size: 15px; }
+.ctrl-btn.md { width: 44px; height: 44px; font-size: 18px; }
+.ctrl-btn.lg {
+  width: 52px; height: 52px; font-size: 22px;
+  background: var(--accent-dim);
+  border-color: var(--border-active);
+  color: var(--text-primary);
+}
+.ctrl-btn.lg:hover {
+  background: var(--accent);
+  box-shadow: var(--shadow-glow);
+}
+
+/* Active / toggled state */
+.ctrl-btn.active {
+  background: var(--accent-dim);
+  border-color: var(--border-active);
+  color: var(--accent);
+}
+
+/* Volume slider */
+#volume-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#volume-slider {
+  -webkit-appearance: none;
+  width: 80px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255,255,255,0.12);
+  outline: none;
+  cursor: pointer;
+}
+
+#volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  box-shadow: 0 0 6px var(--accent-glow);
+}
+
+/* Right side controls */
+#right-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* Meta status badge */
+#meta-badge {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  background: var(--bg-glass);
+  transition: all var(--transition);
+  white-space: nowrap;
+}
+
+#meta-badge.loaded {
+  border-color: rgba(52,211,153,0.4);
+  color: #34d399;
+  background: rgba(52,211,153,0.08);
+}
+
+/* Segment counter */
+#seg-counter {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 60px;
+  text-align: center;
+}
+
+/* ── Flash animation for sentence jump ───────────────────────────────────── */
+@keyframes seg-flash {
+  0%   { box-shadow: 0 0 0 3px var(--accent), 0 0 30px var(--accent-glow); }
+  100% { box-shadow: 0 0 0 3px var(--accent), var(--shadow-glow); }
+}
+
+#progress-thumb.jump {
+  animation: seg-flash 0.3s ease-out;
+}
+
+/* ── Tooltip ──────────────────────────────────────────────────────────────── */
+[data-tip] {
+  position: relative;
+}
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,0.85);
+  color: #fff;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+[data-tip]:hover::after { opacity: 1; }
+
+/* ── Scrollbar ────────────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
