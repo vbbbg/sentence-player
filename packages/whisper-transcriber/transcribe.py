@@ -7,6 +7,13 @@ Usage:
 
 Output:
     <video_file>.sentences.json  — metadata file for sentence-player
+
+GUI integration:
+    Use --progress to emit JSON Lines to stdout for real-time progress tracking.
+    {"type":"start","source":"video.mp4"}
+    {"type":"segment","index":0,"percent":2.5,"segment":{"id":0,"start":0.0,"end":3.2,"text":"..."}}
+    {"type":"done","total_segments":142,"elapsed":183.2,"language":"zh","output_path":"/path/to/video.mp4.sentences.json"}
+    {"type":"error","message":"..."}
 """
 
 import argparse
@@ -17,12 +24,19 @@ import time
 from pathlib import Path
 
 
+def _emit(data: dict) -> None:
+    """Write a JSON Line to stdout and flush immediately (for GUI progress mode)."""
+    sys.stdout.write(json.dumps(data, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
 def transcribe(
     input_path: str,
     model_size: str = "small",
     language: str | None = None,
     output_path: str | None = None,
     device: str = "auto",
+    progress_mode: bool = False,
 ) -> dict:
     """
     Transcribe a video/audio file using faster-whisper and return segment metadata.
@@ -30,12 +44,20 @@ def transcribe(
     try:
         from faster_whisper import WhisperModel
     except ImportError:
-        print("[ERROR] faster-whisper not installed. Run: pip install faster-whisper")
+        msg = "faster-whisper not installed. Run: pip install faster-whisper"
+        if progress_mode:
+            _emit({"type": "error", "message": msg})
+            sys.exit(1)
+        print(f"[ERROR] {msg}")
         sys.exit(1)
 
     input_path = Path(input_path)
     if not input_path.exists():
-        print(f"[ERROR] File not found: {input_path}")
+        msg = f"File not found: {input_path}"
+        if progress_mode:
+            _emit({"type": "error", "message": msg})
+            sys.exit(1)
+        print(f"[ERROR] {msg}")
         sys.exit(1)
 
     # Resolve output path
@@ -51,55 +73,92 @@ def transcribe(
             device = "cpu"
     compute_type = "float16" if device == "cuda" else "int8"
 
-    print(f"[INFO] Loading Whisper model: {model_size} (device={device}, compute={compute_type})")
-    model = WhisperModel(model_size, device=device, compute_type=compute_type)
+    if progress_mode:
+        _emit({"type": "start", "source": input_path.name})
+    else:
+        print(f"[INFO] Loading Whisper model: {model_size} (device={device}, compute={compute_type})")
 
-    print(f"[INFO] Transcribing: {input_path.name}")
-    t0 = time.time()
+    try:
+        model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
-    segments_iter, info = model.transcribe(
-        str(input_path),
-        language=language,
-        beam_size=5,
-        word_timestamps=False,
-        vad_filter=True,          # Voice Activity Detection — skip silence
-        vad_parameters=dict(
-            min_silence_duration_ms=500,   # Merge segments separated by < 500ms silence
-        ),
-    )
+        if not progress_mode:
+            print(f"[INFO] Transcribing: {input_path.name}")
 
-    # Consume the generator
-    segments = []
-    for i, seg in enumerate(segments_iter):
-        segments.append({
-            "id": i,
-            "start": round(seg.start, 3),
-            "end": round(seg.end, 3),
-            "text": seg.text.strip(),
-        })
-        # Print progress
-        print(f"  [{seg.start:7.2f}s → {seg.end:7.2f}s]  {seg.text.strip()[:80]}")
+        t0 = time.time()
 
-    elapsed = time.time() - t0
-    print(f"\n[INFO] Transcription complete: {len(segments)} segments in {elapsed:.1f}s")
-    print(f"[INFO] Detected language: {info.language} (probability: {info.language_probability:.2f})")
+        segments_iter, info = model.transcribe(
+            str(input_path),
+            language=language,
+            beam_size=5,
+            word_timestamps=False,
+            vad_filter=True,          # Voice Activity Detection — skip silence
+            vad_parameters=dict(
+                min_silence_duration_ms=500,   # Merge segments separated by < 500ms silence
+            ),
+        )
 
-    metadata = {
-        "version": "1.0",
-        "source": input_path.name,
-        "duration": round(info.duration, 3),
-        "language": info.language,
-        "language_probability": round(info.language_probability, 4),
-        "model": model_size,
-        "segments": segments,
-    }
+        # Consume the generator
+        segments = []
+        for i, seg in enumerate(segments_iter):
+            segment_data = {
+                "id": i,
+                "start": round(seg.start, 3),
+                "end": round(seg.end, 3),
+                "text": seg.text.strip(),
+            }
+            segments.append(segment_data)
 
-    # Write output
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, ensure_ascii=False, indent=2)
+            if progress_mode:
+                # Estimate progress based on position within total duration
+                pct = round(min(seg.end / info.duration * 100, 99.9), 1) if info.duration else 0
+                _emit({
+                    "type": "segment",
+                    "index": i,
+                    "percent": pct,
+                    "segment": segment_data,
+                })
+            else:
+                # Print progress
+                print(f"  [{seg.start:7.2f}s → {seg.end:7.2f}s]  {seg.text.strip()[:80]}")
 
-    print(f"[INFO] Metadata saved: {output_path}")
-    return metadata
+        elapsed = time.time() - t0
+
+        if not progress_mode:
+            print(f"\n[INFO] Transcription complete: {len(segments)} segments in {elapsed:.1f}s")
+            print(f"[INFO] Detected language: {info.language} (probability: {info.language_probability:.2f})")
+
+        metadata = {
+            "version": "1.0",
+            "source": input_path.name,
+            "duration": round(info.duration, 3),
+            "language": info.language,
+            "language_probability": round(info.language_probability, 4),
+            "model": model_size,
+            "segments": segments,
+        }
+
+        # Write output
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+        if progress_mode:
+            _emit({
+                "type": "done",
+                "total_segments": len(segments),
+                "elapsed": round(elapsed, 1),
+                "language": info.language,
+                "output_path": str(output_path),
+            })
+        else:
+            print(f"[INFO] Metadata saved: {output_path}")
+
+        return metadata
+
+    except Exception as e:
+        if progress_mode:
+            _emit({"type": "error", "message": str(e)})
+            sys.exit(1)
+        raise
 
 
 def main():
@@ -111,6 +170,7 @@ Examples:
   python transcribe.py lecture.mp4
   python transcribe.py lecture.mp4 --model small --language en
   python transcribe.py podcast.mp3 --output my_metadata.json
+  python transcribe.py lecture.mp4 --progress   # GUI mode: JSON Lines output
         """,
     )
     parser.add_argument("input", help="Path to video or audio file")
@@ -136,6 +196,11 @@ Examples:
         choices=["auto", "cpu", "cuda"],
         help="Compute device (default: auto)",
     )
+    parser.add_argument(
+        "--progress",
+        action="store_true",
+        help="Output progress as JSON Lines to stdout (for GUI integration)",
+    )
 
     args = parser.parse_args()
     transcribe(
@@ -144,6 +209,7 @@ Examples:
         language=args.language,
         output_path=args.output,
         device=args.device,
+        progress_mode=args.progress,
     )
 
 

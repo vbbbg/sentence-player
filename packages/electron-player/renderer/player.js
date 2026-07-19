@@ -310,7 +310,7 @@ async function openVideo() {
   } else {
     loadMetadata(null);
     // Hint in subtitle area
-    subtitleEl.textContent = 'No .sentences.json found — load manually or run whisper-transcriber';
+    subtitleEl.textContent = '未找到字幕文件 — 请在“处理”标签页转录视频，或手动加载';
     subtitleEl.classList.remove('hidden');
     subtitleEl.classList.add('no-meta');
   }
@@ -370,3 +370,23 @@ document.addEventListener('keydown', e => {
       break;
   }
 });
+
+// ─── Load video by path (called by Process tab's "Go Play" button) ────────────
+window.loadVideoFromPath = async function(videoPath) {
+  const result = await window.electronAPI.loadVideoByPath(videoPath);
+  if (!result) return;
+
+  video.src = window.electronAPI.toMediaUrl(result.videoPath);
+  video.load();
+
+  if (result.metadata) {
+    loadMetadata(result.metadata);
+    console.log('[player] Auto-loaded metadata via Go Play');
+  } else {
+    loadMetadata(null);
+    subtitleEl.textContent = '字幕文件生成中，请稍等片刻后重新加载…';
+    subtitleEl.classList.remove('hidden');
+    subtitleEl.classList.add('no-meta');
+  }
+};
+
