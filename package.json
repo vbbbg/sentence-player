@@ -6,5 +6,8 @@
   "scripts": {
     "player": "pnpm --filter electron-player start",
     "player:dev": "pnpm --filter electron-player dev"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["electron", "core-js"]
   }
 }
