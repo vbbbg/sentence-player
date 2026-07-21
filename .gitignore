@@ -12,6 +12,12 @@ venv/
 packages/electron-player/out/
 packages/electron-player/dist/
 
+# Whisper PyInstaller / build venv
+packages/whisper-transcriber/.venv/
+packages/whisper-transcriber/.venv-build/
+packages/whisper-transcriber/build/
+packages/whisper-transcriber/dist/
+
 # Whisper model cache (large, download on demand)
 ~/.cache/huggingface/
 packages/whisper-transcriber/.cache/

@@ -41,11 +41,21 @@ pnpm install
 # Run player
 pnpm player:dev
 
+# Package desktop app (bundles Whisper binary; customers need no Python)
+pnpm build
+```
+
+> First `pnpm build` / `pnpm build:mac` will compile the Whisper CLI via PyInstaller (one-time, large download). Output: `packages/electron-player/dist/`.
+
+> 国内用户：应用默认从 [hf-mirror.com](https://hf-mirror.com) 下载 Whisper 模型；首次使用需联网，之后走本地缓存。
+
+```bash
 # Transcribe a video (Python)
 cd packages/whisper-transcriber
 pip install -r requirements.txt
 python transcribe.py /path/to/video.mp4
 ```
+
 
 ## Keyboard Shortcuts
 

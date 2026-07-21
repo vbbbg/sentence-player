@@ -1,0 +1,7 @@
+{
+  "name": "whisper-transcriber",
+  "private": true,
+  "scripts": {
+    "build:bin": "bash ./build-bin.sh"
+  }
+}

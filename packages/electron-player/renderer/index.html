@@ -156,6 +156,13 @@
               <option value="es">Español</option>
             </select>
           </div>
+          <div class="setting-group">
+            <label for="model-source-select">模型下载源</label>
+            <select id="model-source-select">
+              <option value="mirror" selected>国内镜像（推荐）</option>
+              <option value="official">Hugging Face 官方</option>
+            </select>
+          </div>
           <div class="action-column">
             <button id="btn-start-transcribe" class="btn-primary btn-block" disabled>开始转录</button>
             <button id="btn-cancel-transcribe" class="btn-secondary btn-block d-none">取消</button>

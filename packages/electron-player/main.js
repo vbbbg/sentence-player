@@ -55,39 +55,85 @@ app.on('window-all-closed', () => {
 });
 
 // ─── Helper: resolve transcriber command & args ───────────────────────────────
-function getTranscriberCmd(videoPath, model, language) {
-  let cmd, args;
+// Packaged: self-contained PyInstaller binary (no system Python).
+// Dev: monorepo venv / system python + transcribe.py.
+function getModelCacheDir() {
+  return path.join(app.getPath('userData'), 'whisper-models');
+}
+
+function resolveHfEndpoint(modelSource) {
+  // Default: China mirror. Official Hub is opt-in.
+  if (modelSource === 'official') return 'https://huggingface.co';
+  return 'https://hf-mirror.com';
+}
+
+function getTranscriberCmd(videoPath, model, language, modelSource) {
+  const binName = process.platform === 'win32' ? 'transcribe.exe' : 'transcribe';
+  const packagedBin = path.join(process.resourcesPath, 'transcribe', binName);
+  const downloadRoot = getModelCacheDir();
+  const hfEndpoint = resolveHfEndpoint(modelSource);
+
+  let cmd;
+  let args;
 
   if (app.isPackaged) {
-    // Production: PyInstaller binary bundled alongside app resources
-    cmd = path.join(process.resourcesPath, 'transcribe', 'transcribe');
+    if (!fs.existsSync(packagedBin)) {
+      return {
+        error: '应用缺少转录组件，请重新安装完整安装包。',
+      };
+    }
+    cmd = packagedBin;
     args = [videoPath, '--model', model, '--progress'];
   } else {
-    // Development: use the venv python, falling back to system python3
-    const venvPython = path.join(
-      __dirname, '..', 'whisper-transcriber', '.venv', 'bin', 'python3'
-    );
     const script = path.join(__dirname, '..', 'whisper-transcriber', 'transcribe.py');
-    cmd = fs.existsSync(venvPython) ? venvPython : 'python3';
+    const venvPython = path.join(
+      __dirname, '..', 'whisper-transcriber', '.venv',
+      process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python3'
+    );
+    if (!fs.existsSync(script)) {
+      return { error: `找不到转录脚本: ${script}` };
+    }
+    cmd = fs.existsSync(venvPython)
+      ? venvPython
+      : (process.platform === 'win32' ? 'python' : 'python3');
     args = [script, videoPath, '--model', model, '--progress'];
   }
 
   if (language) args.push('--language', language);
-  return { cmd, args };
+  args.push('--download-root', downloadRoot);
+  args.push('--hf-endpoint', hfEndpoint);
+  return { cmd, args, downloadRoot, hfEndpoint };
 }
 
 // ─── IPC: Start transcription ─────────────────────────────────────────────────
 // Spawns the Python transcriber and streams JSON Lines progress to renderer.
 // Returns { ok: true } immediately; progress arrives via 'transcribe:progress' events.
-ipcMain.handle('transcribe:start', async (event, { videoPath, model, language }) => {
+ipcMain.handle('transcribe:start', async (event, { videoPath, model, language, modelSource }) => {
   if (transcribeProcess) {
     return { ok: false, error: '已有转录任务正在运行' };
   }
 
-  const { cmd, args } = getTranscriberCmd(videoPath, model, language);
-  console.log('[main] Spawning transcriber:', cmd, ...args);
+  const resolved = getTranscriberCmd(videoPath, model, language, modelSource);
+  if (resolved.error) {
+    return { ok: false, error: resolved.error };
+  }
 
-  transcribeProcess = spawn(cmd, args, { env: { ...process.env } });
+  const { cmd, args, downloadRoot, hfEndpoint } = resolved;
+  console.log('[main] Spawning transcriber:', cmd, ...args);
+  console.log('[main] Model cache:', downloadRoot, 'HF endpoint:', hfEndpoint);
+
+  fs.mkdirSync(downloadRoot, { recursive: true });
+
+  transcribeProcess = spawn(cmd, args, {
+    env: {
+      ...process.env,
+      HF_ENDPOINT: hfEndpoint,
+      HF_HOME: downloadRoot,
+      HUGGINGFACE_HUB_CACHE: path.join(downloadRoot, 'hub'),
+    },
+    // onedir PyInstaller binary resolves libs relative to its own folder
+    cwd: path.dirname(cmd),
+  });
 
   let stdoutBuffer = '';
 
@@ -116,10 +162,16 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, language })
 
   transcribeProcess.on('error', (err) => {
     console.error('[main] Transcriber process error:', err);
+    let message = err.message;
+    if (err.code === 'ENOENT') {
+      message = app.isPackaged
+        ? '无法启动转录组件，安装包可能不完整，请重新安装。'
+        : `无法启动转录进程: ${cmd}`;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('transcribe:progress', {
         type: 'error',
-        message: err.message,
+        message,
       });
     }
     transcribeProcess = null;

@@ -5,9 +5,10 @@
   "description": "Sentence-aware video player — monorepo",
   "scripts": {
     "player": "pnpm --filter electron-player start",
-    "player:dev": "pnpm --filter electron-player dev"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": ["electron", "core-js"]
+    "player:dev": "pnpm --filter electron-player dev",
+    "build": "pnpm --filter electron-player build",
+    "build:mac": "pnpm --filter electron-player build:mac",
+    "build:win": "pnpm --filter electron-player build:win",
+    "build:linux": "pnpm --filter electron-player build:linux"
   }
 }

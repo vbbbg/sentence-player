@@ -5,14 +5,51 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dev": "electron . --dev"
+    "dev": "electron . --dev",
+    "prebuild": "pnpm --dir ../whisper-transcriber run build:bin",
+    "build": "electron-builder",
+    "build:mac": "pnpm prebuild && electron-builder --mac",
+    "build:win": "pnpm prebuild && electron-builder --win",
+    "build:linux": "pnpm prebuild && electron-builder --linux"
   },
   "keywords": ["video", "player", "electron", "whisper", "sentence"],
+  "author": "Sentence Player",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^31.0.0"
+    "electron": "^31.0.0",
+    "electron-builder": "^25.1.8"
   },
   "dependencies": {
     "plyr": "^3.7.8"
+  },
+  "build": {
+    "appId": "com.sentenceplayer.app",
+    "productName": "Sentence Player",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../whisper-transcriber/dist/transcribe",
+        "to": "transcribe"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "target": ["dmg", "zip"]
+    },
+    "win": {
+      "target": ["nsis"]
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "AudioVideo"
+    }
   }
 }

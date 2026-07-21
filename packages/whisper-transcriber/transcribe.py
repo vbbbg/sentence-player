@@ -11,6 +11,7 @@ Output:
 GUI integration:
     Use --progress to emit JSON Lines to stdout for real-time progress tracking.
     {"type":"start","source":"video.mp4"}
+    {"type":"status","message":"..."}
     {"type":"segment","index":0,"percent":2.5,"segment":{"id":0,"start":0.0,"end":3.2,"text":"..."}}
     {"type":"done","total_segments":142,"elapsed":183.2,"language":"zh","output_path":"/path/to/video.mp4.sentences.json"}
     {"type":"error","message":"..."}
@@ -22,6 +23,11 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Optional
+
+# Default to China-friendly Hugging Face mirror unless caller overrides.
+# Must be set before huggingface_hub / faster_whisper network calls.
+_DEFAULT_HF_ENDPOINT = "https://hf-mirror.com"
 
 
 def _emit(data: dict) -> None:
@@ -30,17 +36,49 @@ def _emit(data: dict) -> None:
     sys.stdout.flush()
 
 
+def _configure_hf_endpoint(endpoint: Optional[str]) -> str:
+    """Set HF_ENDPOINT for model downloads. Returns the effective endpoint."""
+    if endpoint:
+        resolved = endpoint.rstrip("/")
+    else:
+        resolved = os.environ.get("HF_ENDPOINT", _DEFAULT_HF_ENDPOINT).rstrip("/")
+    os.environ["HF_ENDPOINT"] = resolved
+    return resolved
+
+
+def _is_network_error(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    needles = (
+        "huggingface.co",
+        "hf-mirror",
+        "connection",
+        "timeout",
+        "timed out",
+        "max retries",
+        "name or service not known",
+        "nodename nor servname",
+        "failed to establish",
+        "network is unreachable",
+        "proxy",
+    )
+    return any(n in text for n in needles)
+
+
 def transcribe(
     input_path: str,
     model_size: str = "small",
-    language: str | None = None,
-    output_path: str | None = None,
+    language: Optional[str] = None,
+    output_path: Optional[str] = None,
     device: str = "auto",
     progress_mode: bool = False,
+    download_root: Optional[str] = None,
+    hf_endpoint: Optional[str] = None,
 ) -> dict:
     """
     Transcribe a video/audio file using faster-whisper and return segment metadata.
     """
+    endpoint = _configure_hf_endpoint(hf_endpoint)
+
     try:
         from faster_whisper import WhisperModel
     except ImportError:
@@ -73,15 +111,30 @@ def transcribe(
             device = "cpu"
     compute_type = "float16" if device == "cuda" else "int8"
 
+    if download_root:
+        Path(download_root).mkdir(parents=True, exist_ok=True)
+
     if progress_mode:
         _emit({"type": "start", "source": input_path.name})
+        _emit({
+            "type": "status",
+            "message": f"准备模型 {model_size}（首次使用将从 {endpoint} 下载，可续传）…",
+        })
     else:
+        print(f"[INFO] HF endpoint: {endpoint}")
         print(f"[INFO] Loading Whisper model: {model_size} (device={device}, compute={compute_type})")
 
     try:
-        model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        model = WhisperModel(
+            model_size,
+            device=device,
+            compute_type=compute_type,
+            download_root=download_root,
+        )
 
-        if not progress_mode:
+        if progress_mode:
+            _emit({"type": "status", "message": "模型已就绪，开始识别…"})
+        else:
             print(f"[INFO] Transcribing: {input_path.name}")
 
         t0 = time.time()
@@ -155,8 +208,16 @@ def transcribe(
         return metadata
 
     except Exception as e:
+        msg = str(e)
+        if _is_network_error(e):
+            msg = (
+                f"{msg}\n"
+                f"模型下载失败。当前源: {endpoint}\n"
+                "可切换「模型下载源」为国内镜像（https://hf-mirror.com），"
+                "或检查网络后重试（支持断点续传）。"
+            )
         if progress_mode:
-            _emit({"type": "error", "message": str(e)})
+            _emit({"type": "error", "message": msg})
             sys.exit(1)
         raise
 
@@ -171,6 +232,7 @@ Examples:
   python transcribe.py lecture.mp4 --model small --language en
   python transcribe.py podcast.mp3 --output my_metadata.json
   python transcribe.py lecture.mp4 --progress   # GUI mode: JSON Lines output
+  HF_ENDPOINT=https://hf-mirror.com python transcribe.py lecture.mp4
         """,
     )
     parser.add_argument("input", help="Path to video or audio file")
@@ -201,6 +263,16 @@ Examples:
         action="store_true",
         help="Output progress as JSON Lines to stdout (for GUI integration)",
     )
+    parser.add_argument(
+        "--download-root",
+        default=None,
+        help="Directory for Whisper model cache (default: Hugging Face cache)",
+    )
+    parser.add_argument(
+        "--hf-endpoint",
+        default=None,
+        help="Hugging Face Hub endpoint (default: https://hf-mirror.com)",
+    )
 
     args = parser.parse_args()
     transcribe(
@@ -210,6 +282,8 @@ Examples:
         output_path=args.output,
         device=args.device,
         progress_mode=args.progress,
+        download_root=args.download_root,
+        hf_endpoint=args.hf_endpoint,
     )
 
 

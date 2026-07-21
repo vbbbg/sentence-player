@@ -24,6 +24,7 @@ const fileNameEl      = document.getElementById('file-name');
 const fileClear       = document.getElementById('file-clear');
 const modelSelect     = document.getElementById('model-select');
 const langSelect      = document.getElementById('lang-select');
+const modelSourceSelect = document.getElementById('model-source-select');
 const btnStart        = document.getElementById('btn-start-transcribe');
 const btnCancel       = document.getElementById('btn-cancel-transcribe');
 
@@ -157,6 +158,7 @@ async function startTranscription() {
     videoPath: currentFilePath,
     model:     modelSelect.value,
     language:  langSelect.value || null,
+    modelSource: modelSourceSelect ? modelSourceSelect.value : 'mirror',
   });
 
   if (!result.ok) {
@@ -168,11 +170,17 @@ async function startTranscription() {
 function handleProgress(msg) {
   switch (msg.type) {
     case 'start':
-      progressStatus.textContent = '转录中…';
-      segPreview.textContent = '模型已加载，正在识别…';
+      progressStatus.textContent = '准备中…';
+      segPreview.textContent = '正在启动转录引擎…';
+      break;
+
+    case 'status':
+      progressStatus.textContent = '加载模型中…';
+      if (msg.message) segPreview.textContent = msg.message;
       break;
 
     case 'segment':
+      progressStatus.textContent = '转录中…';
       progressBar.style.width = `${msg.percent}%`;
       progressPct.textContent = `${Math.round(msg.percent)}%`;
       if (msg.segment && msg.segment.text) {

@@ -15,6 +15,21 @@ pip install -r requirements.txt
 
 > On Apple Silicon Mac, faster-whisper runs on CPU with `int8` quantization. For GPU acceleration, install the CUDA version of torch.
 
+## Model download (China)
+
+Whisper 模型默认从 Hugging Face 拉取。国内网络请使用镜像：
+
+```bash
+# 推荐：国内镜像（脚本默认也会走此源）
+export HF_ENDPOINT=https://hf-mirror.com
+python transcribe.py video.mp4
+
+# 或显式指定
+python transcribe.py video.mp4 --hf-endpoint https://hf-mirror.com
+```
+
+Electron 播放器里默认选「国内镜像」；模型缓存在应用数据目录，支持断点续传。
+
 ## Usage
 
 ```bash
