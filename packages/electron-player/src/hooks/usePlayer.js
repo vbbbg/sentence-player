@@ -70,11 +70,6 @@ export function usePlayer() {
     if (result) applyVideoResult(result);
   }, [applyVideoResult]);
 
-  const openMeta = useCallback(async () => {
-    const meta = await getElectronAPI().openMeta();
-    if (meta) loadMetadata(meta, currentVideoPath);
-  }, [currentVideoPath, loadMetadata]);
-
   const loadVideoFromPath = useCallback(async (videoPath) => {
     const result = await getElectronAPI().loadVideoByPath(videoPath);
     if (result) applyVideoResult(result);
@@ -273,7 +268,6 @@ export function usePlayer() {
     playlistVersion,
     fmtTime,
     openVideo,
-    openMeta,
     loadVideoFromPath,
     jumpToSegment,
     prevSentence,

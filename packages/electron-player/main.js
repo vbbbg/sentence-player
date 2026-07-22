@@ -636,33 +636,5 @@ ipcMain.handle('dialog:openVideo', async () => {
   return readVideoPayload(result.filePaths[0]);
 });
 
-// ─── IPC: Open metadata file dialog (manual selection) ───────────────────────
-ipcMain.handle('dialog:openMeta', async () => {
-  if (isE2E && process.env.SP_E2E_META) {
-    try {
-      return JSON.parse(fs.readFileSync(process.env.SP_E2E_META, 'utf-8'));
-    } catch {
-      return null;
-    }
-  }
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Open Sentences Metadata (.sentences.json)',
-    filters: [
-      { name: 'Sentence Metadata', extensions: ['json'] },
-      { name: 'All Files', extensions: ['*'] },
-    ],
-    properties: ['openFile'],
-  });
-
-  if (result.canceled || result.filePaths.length === 0) return null;
-
-  try {
-    const raw = fs.readFileSync(result.filePaths[0], 'utf-8');
-    return JSON.parse(raw);
-  } catch (e) {
-    return null;
-  }
-});
-
 // ─── IPC: Get app version ─────────────────────────────────────────────────────
 ipcMain.handle('app:version', () => app.getVersion());

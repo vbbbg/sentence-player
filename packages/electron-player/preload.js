@@ -6,9 +6,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Open a video file picker; returns { videoPath, metadata, metaPath, fileUrl } or null */
   openVideo: () => ipcRenderer.invoke('dialog:openVideo'),
 
-  /** Open a metadata JSON file picker; returns parsed JSON or null */
-  openMeta: () => ipcRenderer.invoke('dialog:openMeta'),
-
   /** Load a video by absolute path without a dialog; returns { videoPath, metadata, fileUrl } or null */
   loadVideoByPath: (videoPath) => ipcRenderer.invoke('file:loadVideo', videoPath),
 

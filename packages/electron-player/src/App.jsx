@@ -52,7 +52,6 @@ export default function App() {
           segments={player.segments}
           currentSegIdx={player.currentSegIdx}
           onJump={player.jumpToSegment}
-          onOpenMeta={player.openMeta}
         />
       </div>
       <LibraryPopover

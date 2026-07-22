@@ -15,7 +15,6 @@ declare global {
         metaPath?: string;
         fileUrl?: string;
       } | null>;
-      openMeta: () => Promise<any | null>;
       getVersion: () => Promise<string>;
       toMediaUrl: (absolutePath: string) => string;
       transcribe: {

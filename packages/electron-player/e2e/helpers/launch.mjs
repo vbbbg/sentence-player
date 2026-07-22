@@ -32,7 +32,6 @@ function buildEnv(overrides = {}) {
   env.SP_E2E_VIDEO = overrides.videoPath || sampleVideo;
   env.SP_E2E_MODELS_DIR = overrides.modelsDir || modelsDir;
   env.SP_E2E_MOCK_TRANSCRIBE = overrides.mockTranscribe === false ? '0' : '1';
-  if (overrides.metaPath) env.SP_E2E_META = overrides.metaPath;
   return { env, userData };
 }
 

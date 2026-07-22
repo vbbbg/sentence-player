@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { fmtTime } from '../../lib/format';
 
-export default function SentencesPanel({ segments, currentSegIdx, onJump, onOpenMeta }) {
+export default function SentencesPanel({ segments, currentSegIdx, onJump }) {
   const listRef = useRef(null);
 
   useEffect(() => {
@@ -18,10 +18,7 @@ export default function SentencesPanel({ segments, currentSegIdx, onJump, onOpen
       </div>
       {!segments.length ? (
         <div id="sentences-empty" className="panel-empty">
-          <p>加载字幕后，句子将显示在这里</p>
-          <button type="button" className="btn-text" onClick={onOpenMeta}>
-            手动加载 .sentences.json
-          </button>
+          <p>打开视频后，若有字幕会显示句子；也可先转录生成</p>
         </div>
       ) : (
         <div id="sentences-list" className="panel-list" ref={listRef}>
