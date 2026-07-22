@@ -167,30 +167,31 @@ html, body {
 /* ── Controls panel ───────────────────────────────────────────────────────── */
 #controls {
   flex-shrink: 0;
-  padding: 10px 16px 14px;
+  padding: 6px 14px 8px;
   background:
     linear-gradient(180deg, rgba(255,255,255,0.03) 0%, transparent 40%),
     var(--bg-base);
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 /* Progress: time | bar | duration */
 #progress-row {
   display: grid;
-  grid-template-columns: 44px 1fr 44px;
+  grid-template-columns: 40px 1fr 40px;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .time-chip {
-  font-size: 11px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   letter-spacing: 0.02em;
   white-space: nowrap;
+  line-height: 1;
 }
 
 #time-current { text-align: right; }
@@ -198,7 +199,7 @@ html, body {
 
 #progress-bar-wrap {
   position: relative;
-  height: 22px;
+  height: 16px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -206,7 +207,7 @@ html, body {
 
 #progress-bg {
   position: absolute;
-  inset: 8px 0;
+  inset: 5px 0;
   background: rgba(255,255,255,0.07);
   border-radius: 999px;
   overflow: hidden;
@@ -222,7 +223,7 @@ html, body {
 
 #segment-ticks {
   position: absolute;
-  inset: 8px 0;
+  inset: 5px 0;
   pointer-events: none;
 }
 
@@ -239,11 +240,11 @@ html, body {
 #progress-thumb {
   position: absolute;
   top: 50%;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 0 0 2px var(--accent), 0 0 12px var(--accent-glow);
+  box-shadow: 0 0 0 2px var(--accent), 0 0 10px var(--accent-glow);
   transform: translate(-50%, -50%);
   pointer-events: none;
   transition: left 0.08s linear;
@@ -254,8 +255,8 @@ html, body {
 }
 
 #progress-bar-wrap:hover #progress-thumb {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
 }
 
 /* Button row — balanced toolbar */
@@ -263,8 +264,8 @@ html, body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
-  min-height: 44px;
+  gap: 8px;
+  min-height: 0;
 }
 
 #left-controls,
@@ -272,7 +273,7 @@ html, body {
 #right-controls {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -282,8 +283,8 @@ html, body {
 
 #center-controls {
   justify-self: center;
-  gap: 4px;
-  padding: 4px;
+  gap: 2px;
+  padding: 2px;
   background: rgba(255,255,255,0.04);
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -291,7 +292,7 @@ html, body {
 
 #right-controls {
   justify-self: end;
-  gap: 8px;
+  gap: 6px;
 }
 
 .ctrl-divider {
@@ -341,21 +342,21 @@ html, body {
   transform: scale(0.94);
 }
 
-.ctrl-btn.sm { width: 34px; height: 34px; font-size: 14px; }
-.ctrl-btn.md { width: 38px; height: 38px; font-size: 16px; border-radius: 999px; }
+.ctrl-btn.sm { width: 30px; height: 30px; font-size: 13px; border-radius: 8px; }
+.ctrl-btn.md { width: 32px; height: 32px; font-size: 14px; border-radius: 999px; }
 .ctrl-btn.lg {
-  width: 42px;
-  height: 42px;
-  font-size: 18px;
+  width: 36px;
+  height: 36px;
+  font-size: 15px;
   border-radius: 999px;
   background: var(--accent);
   border-color: transparent;
   color: #fff;
-  box-shadow: 0 4px 16px rgba(139, 92, 246, 0.35);
+  box-shadow: 0 3px 12px rgba(139, 92, 246, 0.32);
 }
 .ctrl-btn.lg:hover {
   background: #9d74f7;
-  box-shadow: 0 6px 20px rgba(139, 92, 246, 0.5);
+  box-shadow: 0 4px 14px rgba(139, 92, 246, 0.45);
 }
 
 .ctrl-btn.active {
@@ -377,8 +378,8 @@ html, body {
 
 /* Meta status badge */
 #meta-badge {
-  font-size: 11px;
-  padding: 4px 9px;
+  font-size: 10px;
+  padding: 3px 7px;
   border-radius: 999px;
   border: 1px solid var(--border);
   color: var(--text-muted);
@@ -395,10 +396,10 @@ html, body {
 }
 
 #seg-counter {
-  font-size: 11px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
-  min-width: 52px;
+  min-width: 48px;
   text-align: right;
   letter-spacing: 0.02em;
 }
