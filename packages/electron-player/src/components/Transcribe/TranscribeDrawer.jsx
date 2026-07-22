@@ -65,11 +65,6 @@ export default function TranscribeDrawer({ transcribe }) {
       }}
     >
       <div className="drawer-card">
-        <div className="drawer-header">
-          <span className="drawer-title">转录视频</span>
-          <button className="drawer-close" title="收起" onClick={hide}>✕</button>
-        </div>
-
         <div className="process-container">
           <section className="tx-form">
             <button

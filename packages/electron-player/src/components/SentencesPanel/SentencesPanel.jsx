@@ -19,7 +19,7 @@ export default function SentencesPanel({ segments, currentSegIdx, onJump }) {
     <aside id="sentences-panel">
       {!segments.length ? (
         <div id="sentences-empty" className="panel-empty">
-          <p>打开视频后，若有字幕会显示句子；也可先转录生成</p>
+          <p>转录完成后，句子会显示在这里</p>
         </div>
       ) : (
         <div id="sentences-list" className="panel-list" ref={listRef}>
