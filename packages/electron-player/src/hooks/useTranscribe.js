@@ -236,27 +236,33 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
           const segCount = msg.total_segments ?? '?';
           const lang = msg.language ? ` · ${msg.language}` : '';
           let elapsedText = '';
-          if (msg.elapsed != null) {
+          if (!msg.reused && msg.elapsed != null) {
             const m = Math.floor(msg.elapsed / 60);
             const s = Math.round(msg.elapsed % 60);
             elapsedText = ` · 用时 ${m > 0 ? `${m}m ` : ''}${s}s`;
           }
+          const reusedPrefix = msg.reused ? '复用缓存 · ' : '';
+          const doneVideoPath = msg.video_path || next.videoPath;
           patchJob(next.id, {
             status: 'done',
-            statusText: '完成',
+            statusText: msg.reused ? '已复用' : '完成',
             percent: 100,
             preview: '',
             previewError: false,
-            resultMeta: `${segCount} 个句子${lang}${elapsedText}`,
+            videoPath: doneVideoPath,
+            resultMeta: `${reusedPrefix}${segCount} 个句子${lang}${elapsedText}`,
             resultPath: msg.output_path ? basename(msg.output_path) : '',
+            resultModel: msg.model || next.model,
+            resultOutputPath: msg.output_path || null,
           });
           onHistory?.({
-            videoPath: next.videoPath,
+            videoPath: doneVideoPath,
             outputPath: msg.output_path || null,
             language: msg.language || '',
             segments: msg.total_segments ?? null,
-            model: next.model,
+            model: msg.model || next.model,
             elapsed: msg.elapsed ?? null,
+            reused: !!msg.reused,
           });
           if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
             const n = new Notification('转录完成', {
@@ -310,6 +316,46 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
       pumpingRef.current = false;
       runNext();
       return;
+    }
+
+    // Cache hit: complete immediately from the invoke result (don't wait on the
+    // delayed progress event — avoids a stuck "running" progress job).
+    if (result.reused) {
+      stopTimer();
+      getElectronAPI().transcribe.offProgress();
+      const segCount = result.total_segments ?? '?';
+      const lang = result.language ? ` · ${result.language}` : '';
+      const doneVideoPath = result.videoPath || next.videoPath;
+      patchJob(next.id, {
+        status: 'done',
+        statusText: '已复用',
+        percent: 100,
+        preview: '',
+        previewError: false,
+        videoPath: doneVideoPath,
+        resultMeta: `复用缓存 · ${segCount} 个句子${lang}`,
+        resultPath: result.outputPath ? basename(result.outputPath) : '',
+        resultModel: result.model || next.model,
+        resultOutputPath: result.outputPath || null,
+      });
+      onHistory?.({
+        videoPath: doneVideoPath,
+        outputPath: result.outputPath || null,
+        language: result.language || '',
+        segments: result.total_segments ?? null,
+        model: result.model || next.model,
+        elapsed: 0,
+        reused: true,
+      });
+      runningIdRef.current = null;
+      pumpingRef.current = false;
+      window.setTimeout(() => runNext(), 80);
+      return;
+    }
+
+    if (result.videoPath && result.videoPath !== next.videoPath) {
+      patchJob(next.id, { videoPath: result.videoPath });
+      next.videoPath = result.videoPath;
     }
 
     pumpingRef.current = false;
@@ -371,12 +417,15 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
     syncJobs((prev) => prev.filter((j) => j.id !== jobId));
   }, [syncJobs]);
 
-  const goPlay = useCallback(async (videoPath) => {
+  const goPlay = useCallback(async (videoPath, opts = {}) => {
     if (!videoPath) return;
     hide();
     // Let the drawer close paint before swapping the video source.
     await new Promise((resolve) => window.setTimeout(resolve, 50));
-    await onGoPlay?.(videoPath);
+    await onGoPlay?.(videoPath, {
+      model: opts.model || undefined,
+      metaPath: opts.metaPath || undefined,
+    });
   }, [hide, onGoPlay]);
 
   useEffect(() => {

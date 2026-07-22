@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
+import { formatModelLabel } from '../../lib/libraryStore';
 
 export default function LibraryPopover({
   open,
   playlist,
   currentVideoPath,
+  currentModel,
   onClose,
   onPlay,
   onRemovePlaylist,
@@ -34,32 +36,40 @@ export default function LibraryPopover({
           {!playlist.length ? (
             <div className="library-empty">还没有视频。<br />打开视频后会自动加入列表。</div>
           ) : (
-            playlist.map((item) => (
-              <div
-                key={item.id}
-                className={`library-item${item.videoPath === currentVideoPath ? ' active' : ''}`}
-                onClick={() => onPlay(item.videoPath)}
-              >
-                <div className="library-item-body">
-                  <div className="library-item-title" title={item.videoPath}>{item.name}</div>
-                  <div className="library-item-meta">
-                    <span className={`library-badge${item.hasMeta ? ' on' : ''}`}>
-                      {item.hasMeta ? '有字幕' : '无字幕'}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  className="library-item-remove"
-                  title="移除"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRemovePlaylist(item.id);
-                  }}
+            playlist.map((item) => {
+              const isActive =
+                item.videoPath === currentVideoPath
+                && (item.model || null) === (currentModel || null);
+              const badgeLabel = item.hasMeta
+                ? (item.model ? formatModelLabel(item.model) : '有字幕')
+                : '无字幕';
+              return (
+                <div
+                  key={item.id}
+                  className={`library-item${isActive ? ' active' : ''}`}
+                  onClick={() => onPlay(item)}
                 >
-                  ×
-                </button>
-              </div>
-            ))
+                  <div className="library-item-body">
+                    <div className="library-item-title" title={item.videoPath}>{item.name}</div>
+                    <div className="library-item-meta">
+                      <span className={`library-badge${item.hasMeta ? ' on' : ''}`}>
+                        {badgeLabel}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    className="library-item-remove"
+                    title="从列表移除"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemovePlaylist(item.id);
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

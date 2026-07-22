@@ -6,8 +6,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Open a video file picker; returns { videoPath, metadata, metaPath, fileUrl } or null */
   openVideo: () => ipcRenderer.invoke('dialog:openVideo'),
 
-  /** Load a video by absolute path without a dialog; returns { videoPath, metadata, fileUrl } or null */
-  loadVideoByPath: (videoPath) => ipcRenderer.invoke('file:loadVideo', videoPath),
+  /**
+   * Load a video by absolute path without a dialog.
+   * @param {string} videoPath
+   * @param {{ model?: string, metaPath?: string }} [opts] prefer a specific transcript cache
+   * @returns {Promise<{ videoPath, metadata, metaPath, model, fileUrl } | null>}
+   */
+  loadVideoByPath: (videoPath, opts) => ipcRenderer.invoke('file:loadVideo', videoPath, opts || {}),
+
+  /** Alias for loadVideoByPath */
+  loadVideo: (videoPath, opts) => ipcRenderer.invoke('file:loadVideo', videoPath, opts || {}),
 
   /** Get app version string */
   getVersion: () => ipcRenderer.invoke('app:version'),
@@ -20,6 +28,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const href = new URL('media://local/');
     href.searchParams.set('p', String(absolutePath || ''));
     return href.href;
+  },
+
+  // ── Transcript cache (userData/transcript-cache) ───────────────────────────
+
+  transcript: {
+    /** Delete a cached transcript file (only under app transcript-cache). Not used by playlist remove. */
+    delete: (metaPath) => ipcRenderer.invoke('transcript:delete', metaPath),
+
+    /**
+     * List cached transcripts for a video (newest mtime first).
+     * @returns {Promise<{ model: string, metaPath: string, mtime: number }[]>}
+     */
+    list: (videoPath) => ipcRenderer.invoke('transcript:list', videoPath),
+
+    /** Resolve which transcript to use for a video (cache by model, else legacy sidecar). */
+    resolve: (videoPath, opts) => ipcRenderer.invoke('transcript:resolve', videoPath, opts || {}),
   },
 
   // ── Process Tab (Transcription) ───────────────────────────────────────────
@@ -41,8 +65,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     listModels: (dirPath) => ipcRenderer.invoke('transcribe:listModels', dirPath),
 
     /**
-     * Start transcription. Returns { ok: true } or { ok: false, error }.
-     * Real-time progress arrives via onProgress callbacks.
+     * Start transcription. Returns { ok: true, reused?, outputPath?, total_segments?, ... }
+     * or { ok: false, error }. Real-time progress arrives via onProgress callbacks.
+     * When reused is true the job should complete immediately (done event is also emitted).
      */
     start: (opts) => ipcRenderer.invoke('transcribe:start', opts),
 

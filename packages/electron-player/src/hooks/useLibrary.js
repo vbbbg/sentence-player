@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as libraryStore from '../lib/libraryStore';
 
-export function useLibrary({ currentVideoPath, loadVideoFromPath, onOpenChange } = {}) {
+export function useLibrary({ currentVideoPath, currentModel, loadVideoFromPath, onOpenChange } = {}) {
   const [open, setOpen] = useState(false);
   const [playlist, setPlaylist] = useState(() => libraryStore.getPlaylist());
 
@@ -33,16 +33,21 @@ export function useLibrary({ currentVideoPath, loadVideoFromPath, onOpenChange }
     });
   }, [onOpenChange, refresh]);
 
-  const playItem = useCallback(async (videoPath) => {
+  const playItem = useCallback(async (item) => {
     hide();
-    if (loadVideoFromPath) await loadVideoFromPath(videoPath);
+    if (!item?.videoPath || !loadVideoFromPath) return;
+    await loadVideoFromPath(item.videoPath, {
+      model: item.model || undefined,
+      metaPath: item.metaPath || undefined,
+    });
   }, [hide, loadVideoFromPath]);
 
+  /** Remove playlist row only — transcript cache files are kept. */
   const removePlaylistItem = useCallback((id) => {
     setPlaylist(libraryStore.removePlaylistItem(id));
   }, []);
 
-  /** After transcription: mark playlist item as having captions (no separate history). */
+  /** After transcription: one playlist row per video+model. */
   const markTranscribed = useCallback((payload) => {
     setPlaylist(libraryStore.markTranscribed(payload));
   }, []);
@@ -64,6 +69,7 @@ export function useLibrary({ currentVideoPath, loadVideoFromPath, onOpenChange }
     open,
     playlist,
     currentVideoPath,
+    currentModel,
     show,
     hide,
     toggle,

@@ -13,6 +13,9 @@ export function usePlayer() {
   const [segments, setSegments] = useState([]);
   const [currentSegIdx, setCurrentSegIdx] = useState(-1);
   const [currentVideoPath, setCurrentVideoPath] = useState(null);
+  const [currentModel, setCurrentModel] = useState(null);
+  const [currentMetaPath, setCurrentMetaPath] = useState(null);
+  const [availableTranscripts, setAvailableTranscripts] = useState([]);
   const [hasVideo, setHasVideo] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -24,7 +27,24 @@ export function usePlayer() {
     setPlaylistVersion((v) => v + 1);
   }, []);
 
-  const loadMetadata = useCallback((meta, videoPath) => {
+  const refreshAvailableTranscripts = useCallback(async (videoPath) => {
+    if (!videoPath) {
+      setAvailableTranscripts([]);
+      return [];
+    }
+    try {
+      const list = await getElectronAPI().transcript.list(videoPath);
+      const next = Array.isArray(list) ? list : [];
+      setAvailableTranscripts(next);
+      return next;
+    } catch (err) {
+      console.error('[player] failed to list transcripts', err);
+      setAvailableTranscripts([]);
+      return [];
+    }
+  }, []);
+
+  const loadMetadata = useCallback((meta) => {
     if (!meta || !Array.isArray(meta.segments) || meta.segments.length === 0) {
       setSegments([]);
       setCurrentSegIdx(-1);
@@ -32,18 +52,17 @@ export function usePlayer() {
     }
     setSegments(meta.segments);
     setCurrentSegIdx(-1);
-    if (videoPath) {
-      libraryStore.markHasMeta(videoPath);
-      bumpPlaylist();
-    }
-  }, [bumpPlaylist]);
+  }, []);
 
   const applyVideoResult = useCallback((result) => {
     if (!result || !videoRef.current) return;
-    const { videoPath, metadata, metaPath, fileUrl } = result;
+    const { videoPath, metadata, metaPath, fileUrl, model } = result;
     const api = getElectronAPI();
     const url = fileUrl || api.toMediaUrl(videoPath);
+    const modelId = model || metadata?.model || null;
     setCurrentVideoPath(videoPath);
+    setCurrentModel(modelId);
+    setCurrentMetaPath(metaPath || null);
     setHasVideo(false);
     setCurrentTime(0);
     setDuration(0);
@@ -58,22 +77,42 @@ export function usePlayer() {
     videoRef.current.addEventListener('loadeddata', playWhenReady, { once: true });
     libraryStore.upsertPlaylistItem({
       videoPath,
-      hasMeta: !!metadata,
+      hasMeta: !!(metadata && Array.isArray(metadata.segments) && metadata.segments.length),
       metaPath,
+      model: modelId,
     });
     bumpPlaylist();
-    loadMetadata(metadata, videoPath);
-  }, [bumpPlaylist, loadMetadata]);
+    loadMetadata(metadata);
+    void refreshAvailableTranscripts(videoPath);
+  }, [bumpPlaylist, loadMetadata, refreshAvailableTranscripts]);
 
   const openVideo = useCallback(async () => {
     const result = await getElectronAPI().openVideo();
     if (result) applyVideoResult(result);
   }, [applyVideoResult]);
 
-  const loadVideoFromPath = useCallback(async (videoPath) => {
-    const result = await getElectronAPI().loadVideoByPath(videoPath);
+  const loadVideoFromPath = useCallback(async (videoPath, opts = {}) => {
+    const result = await getElectronAPI().loadVideoByPath(videoPath, opts);
     if (result) applyVideoResult(result);
   }, [applyVideoResult]);
+
+  /** Switch captions for the current video without reloading the media. */
+  const switchTranscript = useCallback(async (opts = {}) => {
+    if (!currentVideoPath) return;
+    const picked = await getElectronAPI().transcript.resolve(currentVideoPath, opts);
+    if (!picked) return;
+    const modelId = picked.model || picked.metadata?.model || null;
+    setCurrentModel(modelId);
+    setCurrentMetaPath(picked.metaPath || null);
+    loadMetadata(picked.metadata);
+    libraryStore.upsertPlaylistItem({
+      videoPath: currentVideoPath,
+      hasMeta: !!(picked.metadata && Array.isArray(picked.metadata.segments) && picked.metadata.segments.length),
+      metaPath: picked.metaPath,
+      model: modelId,
+    });
+    bumpPlaylist();
+  }, [bumpPlaylist, currentVideoPath, loadMetadata]);
 
   const jumpToSegment = useCallback((idx, flash = true) => {
     const video = videoRef.current;
@@ -256,6 +295,9 @@ export function usePlayer() {
     segments,
     currentSegIdx,
     currentVideoPath,
+    currentModel,
+    currentMetaPath,
+    availableTranscripts,
     hasVideo,
     isPlaying,
     currentTime,
@@ -269,6 +311,8 @@ export function usePlayer() {
     fmtTime,
     openVideo,
     loadVideoFromPath,
+    switchTranscript,
+    refreshAvailableTranscripts,
     jumpToSegment,
     prevSentence,
     nextSentence,

@@ -20,7 +20,7 @@ function jobSubtitle(job) {
 function statusText(job) {
   if (job.status === 'running') return `${Math.round(job.percent)}%`;
   if (job.status === 'queued') return '排队';
-  if (job.status === 'done') return '完成';
+  if (job.status === 'done') return job.statusText === '已复用' ? '已复用' : '完成';
   if (job.status === 'error') return '失败';
   if (job.status === 'cancelled') {
     return job.statusText === '已中断' ? '已中断' : '已取消';
@@ -183,7 +183,14 @@ export default function TranscribeDrawer({ transcribe }) {
 
                     <div className="task-item-aside">
                       {job.status === 'done' && (
-                        <button type="button" className="task-link" onClick={() => goPlay(job.videoPath)}>
+                        <button
+                          type="button"
+                          className="task-link"
+                          onClick={() => goPlay(job.videoPath, {
+                            model: job.resultModel || job.model,
+                            metaPath: job.resultOutputPath || undefined,
+                          })}
+                        >
                           播放
                         </button>
                       )}

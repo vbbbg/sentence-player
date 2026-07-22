@@ -15,6 +15,7 @@ export default function App() {
 
   const library = useLibrary({
     currentVideoPath: player.currentVideoPath,
+    currentModel: player.currentModel,
     loadVideoFromPath: player.loadVideoFromPath,
     onOpenChange: (opening) => {
       if (opening) hideTranscribeRef.current();
@@ -23,7 +24,12 @@ export default function App() {
 
   const transcribe = useTranscribe({
     hideLibrary: library.hide,
-    onHistory: library.markTranscribed,
+    onHistory: (payload) => {
+      library.markTranscribed(payload);
+      if (payload?.videoPath && payload.videoPath === player.currentVideoPath) {
+        void player.refreshAvailableTranscripts(payload.videoPath);
+      }
+    },
     onGoPlay: player.loadVideoFromPath,
   });
 
@@ -58,6 +64,7 @@ export default function App() {
         open={library.open}
         playlist={library.playlist}
         currentVideoPath={library.currentVideoPath}
+        currentModel={library.currentModel}
         onClose={library.hide}
         onPlay={library.playItem}
         onRemovePlaylist={library.removePlaylistItem}

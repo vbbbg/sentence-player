@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { Readable } = require('stream');
 const { spawn } = require('child_process');
 
@@ -84,6 +85,200 @@ function mimeFor(filePath) {
   return MIME_BY_EXT[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
 }
 
+/** App-internal transcript cache: userData/transcript-cache/<hash>/<model>.sentences.json */
+function getTranscriptCacheRoot() {
+  return path.join(app.getPath('userData'), 'transcript-cache');
+}
+
+/** Canonical model id for cache filenames (builtin Small → `small`). */
+function normalizeModelId(model) {
+  const raw = String(model || 'small').trim().toLowerCase();
+  return raw.replace(/[^a-z0-9._-]/g, '_') || 'small';
+}
+
+/**
+ * Path strings that may have been used as cache keys for the same file.
+ * Prefer realpath; keep raw/resolve/NFC/NFD so older caches still hit.
+ */
+function videoPathKeyVariants(videoPath) {
+  const raw = String(videoPath || '').trim();
+  if (!raw) return [];
+  const variants = new Set([raw]);
+  try {
+    variants.add(path.normalize(raw));
+  } catch {
+    // ignore
+  }
+  try {
+    variants.add(path.resolve(raw));
+  } catch {
+    // ignore
+  }
+  try {
+    variants.add(fs.realpathSync(path.resolve(raw)));
+  } catch {
+    // missing / unreadable — keep resolve/raw only
+  }
+  try {
+    variants.add(raw.normalize('NFC'));
+    variants.add(raw.normalize('NFD'));
+  } catch {
+    // ignore
+  }
+  return [...variants].filter(Boolean);
+}
+
+/** Stable path used for new cache writes (realpath when possible). */
+function canonicalizeVideoPath(videoPath) {
+  const variants = videoPathKeyVariants(videoPath);
+  if (!variants.length) return '';
+  // Prefer realpath entry when it exists on disk.
+  for (const v of variants) {
+    try {
+      if (fs.existsSync(v)) return fs.realpathSync(v);
+    } catch {
+      // continue
+    }
+  }
+  return variants[variants.length - 1] || variants[0];
+}
+
+function hashVideoPath(videoPath) {
+  return crypto.createHash('sha1').update(String(videoPath || '')).digest('hex');
+}
+
+function getTranscriptCachePath(videoPath, model) {
+  const safeModel = normalizeModelId(model);
+  const key = canonicalizeVideoPath(videoPath) || String(videoPath || '');
+  return path.join(getTranscriptCacheRoot(), hashVideoPath(key), `${safeModel}.sentences.json`);
+}
+
+function readJsonFile(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch (e) {
+    console.error('[main] Failed to parse JSON:', filePath, e);
+    return null;
+  }
+}
+
+function isValidTranscriptCache(metadata) {
+  return !!(metadata && Array.isArray(metadata.segments) && metadata.segments.length > 0);
+}
+
+/**
+ * Find an existing valid cache for video+model across path-string aliases.
+ * Returns { outputPath, metadata, model } or null.
+ */
+function findValidTranscriptCache(videoPath, model) {
+  const modelId = normalizeModelId(model);
+  const seen = new Set();
+  for (const key of videoPathKeyVariants(videoPath)) {
+    const candidate = path.join(
+      getTranscriptCacheRoot(),
+      hashVideoPath(key),
+      `${modelId}.sentences.json`,
+    );
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    if (!fs.existsSync(candidate)) continue;
+    const metadata = readJsonFile(candidate);
+    if (isValidTranscriptCache(metadata)) {
+      return { outputPath: candidate, metadata, model: modelId };
+    }
+  }
+  return null;
+}
+
+function listTranscriptsForVideo(videoPath) {
+  const byModel = new Map();
+  for (const key of videoPathKeyVariants(videoPath)) {
+    const dir = path.join(getTranscriptCacheRoot(), hashVideoPath(key));
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith('.sentences.json')) continue;
+      const metaPath = path.join(dir, name);
+      const model = name.replace(/\.sentences\.json$/, '');
+      const metadata = readJsonFile(metaPath);
+      if (!isValidTranscriptCache(metadata)) continue;
+      let mtime = 0;
+      try {
+        mtime = fs.statSync(metaPath).mtimeMs;
+      } catch {
+        // ignore
+      }
+      const prev = byModel.get(model);
+      if (!prev || mtime >= prev.mtime) {
+        byModel.set(model, { model, metaPath, mtime });
+      }
+    }
+  }
+  return Array.from(byModel.values()).sort((a, b) => b.mtime - a.mtime);
+}
+
+function pickTranscriptForVideo(videoPath, { model, metaPath } = {}) {
+  // Preference: explicit metaPath → explicit model → builtin `small` if cached →
+  // newest mtime among remaining caches → legacy sidecar beside the video.
+  if (metaPath && fs.existsSync(metaPath)) {
+    const metadata = readJsonFile(metaPath);
+    return {
+      metaPath,
+      metadata,
+      model: normalizeModelId(model || metadata?.model || '') || model || metadata?.model || null,
+    };
+  }
+  if (model) {
+    const hit = findValidTranscriptCache(videoPath, model);
+    if (hit) {
+      return { metaPath: hit.outputPath, metadata: hit.metadata, model: hit.model };
+    }
+  }
+  const available = listTranscriptsForVideo(videoPath);
+  if (available.length) {
+    const preferred =
+      available.find((a) => a.model === 'small')
+      || available[0];
+    return {
+      metaPath: preferred.metaPath,
+      metadata: readJsonFile(preferred.metaPath),
+      model: preferred.model,
+    };
+  }
+  // Legacy sidecar next to the video (read-only compatibility).
+  for (const key of videoPathKeyVariants(videoPath)) {
+    const legacy = `${key}.sentences.json`;
+    if (!fs.existsSync(legacy)) continue;
+    const metadata = readJsonFile(legacy);
+    if (!isValidTranscriptCache(metadata)) continue;
+    return {
+      metaPath: legacy,
+      metadata,
+      model: normalizeModelId(metadata?.model || '') || metadata?.model || null,
+    };
+  }
+  return { metaPath: null, metadata: null, model: null };
+}
+
+function deleteTranscriptFile(metaPath) {
+  if (!metaPath || !fs.existsSync(metaPath)) return { ok: true, deleted: false };
+  const root = getTranscriptCacheRoot();
+  const resolved = path.resolve(metaPath);
+  // Only delete files inside our cache (never wipe user video sidecars via this API).
+  if (!resolved.startsWith(path.resolve(root) + path.sep) && resolved !== path.resolve(root)) {
+    return { ok: false, error: '只能删除应用缓存中的转录结果' };
+  }
+  try {
+    fs.unlinkSync(resolved);
+    const dir = path.dirname(resolved);
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+      fs.rmdirSync(dir);
+    }
+    return { ok: true, deleted: true };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
+}
+
 /** Serve a local file with HTTP Range support (required for video seeking). */
 function serveLocalFile(filePath, request) {
   const stat = fs.statSync(filePath);
@@ -129,21 +324,14 @@ function serveLocalFile(filePath, request) {
   });
 }
 
-function readVideoPayload(videoPath) {
+function readVideoPayload(videoPath, opts = {}) {
   if (!videoPath || !fs.existsSync(videoPath)) return null;
-  const metaPath = `${videoPath}.sentences.json`;
-  let metadata = null;
-  if (fs.existsSync(metaPath)) {
-    try {
-      metadata = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
-    } catch (e) {
-      console.error('[main] Failed to parse metadata:', e);
-    }
-  }
+  const picked = pickTranscriptForVideo(videoPath, opts);
   return {
     videoPath,
-    metadata,
-    metaPath,
+    metadata: picked.metadata,
+    metaPath: picked.metaPath,
+    model: picked.model,
     fileUrl: toPlayableUrl(videoPath),
   };
 }
@@ -386,7 +574,7 @@ function resolveDevPython() {
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
-function getTranscriberCmd(videoPath, model, localModelsDir) {
+function getTranscriberCmd(videoPath, model, localModelsDir, outputPath) {
   const binName = process.platform === 'win32' ? 'transcribe.exe' : 'transcribe';
   const packagedBin = path.join(process.resourcesPath, 'transcribe', binName);
   const downloadRoot = getModelCacheDir();
@@ -417,7 +605,8 @@ function getTranscriberCmd(videoPath, model, localModelsDir) {
   args.push('--download-root', downloadRoot);
   args.push('--hf-endpoint', hfEndpoint);
   if (modelsDir) args.push('--local-models-dir', modelsDir);
-  return { cmd, args, downloadRoot, hfEndpoint, localModelsDir: modelsDir };
+  if (outputPath) args.push('--output', outputPath);
+  return { cmd, args, downloadRoot, hfEndpoint, localModelsDir: modelsDir, outputPath };
 }
 
 /**
@@ -428,12 +617,36 @@ function startMockTranscribe({ videoPath, model, localModelsDir }) {
   if (transcribeProcess) {
     return { ok: false, error: '已有转录任务正在运行' };
   }
-  // E2E may omit dir; real path still validated for the video.
   if (!videoPath || !fs.existsSync(videoPath)) {
     return { ok: false, error: '视频文件不存在' };
   }
   void localModelsDir;
-  void model;
+
+  const modelId = normalizeModelId(model);
+  const canonicalVideoPath = canonicalizeVideoPath(videoPath);
+  const outputPath = getTranscriptCachePath(canonicalVideoPath, modelId);
+
+  const send = (msg) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('transcribe:progress', msg);
+    }
+  };
+
+  const cached = findValidTranscriptCache(videoPath, modelId);
+  if (cached) {
+    const existing = cached.metadata;
+    const reusedPath = cached.outputPath;
+    const totalSegments = existing.segments.length;
+    return {
+      ok: true,
+      reused: true,
+      outputPath: reusedPath,
+      total_segments: totalSegments,
+      language: existing.language || 'en',
+      model: modelId,
+      videoPath: canonicalVideoPath || videoPath,
+    };
+  }
 
   let cancelled = false;
   const mockHandle = {
@@ -444,12 +657,6 @@ function startMockTranscribe({ videoPath, model, localModelsDir }) {
   transcribeProcess = mockHandle;
   mockTranscribeCancel = () => {
     cancelled = true;
-  };
-
-  const send = (msg) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('transcribe:progress', msg);
-    }
   };
 
   const release = () => {
@@ -491,14 +698,15 @@ function startMockTranscribe({ videoPath, model, localModelsDir }) {
         await sleep(40);
       }
 
-      const outputPath = `${videoPath}.sentences.json`;
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
       const metadata = {
         version: '1.0',
-        source: path.basename(videoPath),
+        source: path.basename(canonicalVideoPath || videoPath),
+        video_path: canonicalVideoPath || videoPath,
         duration: 30,
         language: 'en',
         language_probability: 1,
-        model: model || 'small',
+        model: modelId,
         segments,
       };
       fs.writeFileSync(outputPath, JSON.stringify(metadata, null, 2), 'utf-8');
@@ -509,6 +717,8 @@ function startMockTranscribe({ videoPath, model, localModelsDir }) {
         elapsed: 0.2,
         language: 'en',
         output_path: outputPath,
+        model: modelId,
+        video_path: canonicalVideoPath || videoPath,
       });
     } catch (err) {
       release();
@@ -516,7 +726,7 @@ function startMockTranscribe({ videoPath, model, localModelsDir }) {
     }
   })();
 
-  return { ok: true };
+  return { ok: true, outputPath, videoPath: canonicalVideoPath || videoPath };
 }
 
 // ─── IPC: Start transcription ─────────────────────────────────────────────────
@@ -539,8 +749,33 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
   if (!model) {
     return { ok: false, error: '请选择模型' };
   }
+  if (!videoPath || !fs.existsSync(videoPath)) {
+    return { ok: false, error: '视频文件不存在' };
+  }
 
-  const resolved = getTranscriberCmd(videoPath, model, modelsRoot);
+  const modelId = normalizeModelId(model);
+  const canonicalVideoPath = canonicalizeVideoPath(videoPath);
+  const outputPath = getTranscriptCachePath(canonicalVideoPath, modelId);
+
+  const cached = findValidTranscriptCache(videoPath, modelId);
+  if (cached) {
+    const existing = cached.metadata;
+    const reusedPath = cached.outputPath;
+    const totalSegments = existing.segments.length;
+    return {
+      ok: true,
+      reused: true,
+      outputPath: reusedPath,
+      total_segments: totalSegments,
+      language: existing.language || '',
+      model: modelId,
+      videoPath: canonicalVideoPath || videoPath,
+    };
+  }
+
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+
+  const resolved = getTranscriberCmd(canonicalVideoPath || videoPath, modelId, modelsRoot, outputPath);
   if (resolved.error) {
     return { ok: false, error: resolved.error };
   }
@@ -549,6 +784,7 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
   console.log('[main] Spawning transcriber:', cmd, ...args);
   console.log('[main] Model cache:', downloadRoot, 'HF endpoint:', hfEndpoint);
   console.log('[main] Local models dir:', modelsDir || '(none)');
+  console.log('[main] Transcript output:', outputPath);
 
   fs.mkdirSync(downloadRoot, { recursive: true });
 
@@ -591,7 +827,14 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
         const msg = JSON.parse(line);
         // Release the lock as soon as we get a terminal event so the queue
         // can start the next job without waiting for process exit.
-        if (msg?.type === 'done' || msg?.type === 'error') {
+        if (msg?.type === 'done') {
+          markFinished({
+            ...msg,
+            model: msg.model || modelId,
+            output_path: msg.output_path || outputPath,
+            video_path: canonicalVideoPath || videoPath,
+          });
+        } else if (msg?.type === 'error') {
           markFinished(msg);
         } else if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('transcribe:progress', msg);
@@ -635,7 +878,7 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
     }
   });
 
-  return { ok: true };
+  return { ok: true, outputPath, videoPath: canonicalVideoPath || videoPath };
 });
 
 // ─── IPC: Cancel transcription ────────────────────────────────────────────────
@@ -653,7 +896,8 @@ ipcMain.handle('transcribe:cancel', () => {
 // ─── IPC: Open video file dialog (Process tab) ───────────────────────────────
 ipcMain.handle('dialog:openVideoForProcess', async () => {
   if (isE2E && e2eVideoPath()) {
-    return e2eVideoPath();
+    const p = e2eVideoPath();
+    return canonicalizeVideoPath(p) || p;
   }
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '选择要转录的视频',
@@ -668,7 +912,7 @@ ipcMain.handle('dialog:openVideoForProcess', async () => {
   });
 
   if (result.canceled || result.filePaths.length === 0) return null;
-  return result.filePaths[0];
+  return canonicalizeVideoPath(result.filePaths[0]) || result.filePaths[0];
 });
 
 // ─── IPC: Pick / scan local Whisper models folder ────────────────────────────
@@ -698,14 +942,30 @@ ipcMain.handle('transcribe:listModels', async (_event, dirPath) => {
 });
 
 // ─── IPC: Load video by path — no dialog (used by "Go Play" button) ───────────
-ipcMain.handle('file:loadVideo', async (_event, videoPath) => {
-  return readVideoPayload(videoPath);
+ipcMain.handle('file:loadVideo', async (_event, videoPath, opts = {}) => {
+  const resolved = videoPath ? (canonicalizeVideoPath(videoPath) || videoPath) : videoPath;
+  return readVideoPayload(resolved, opts || {});
+});
+
+ipcMain.handle('transcript:delete', async (_event, metaPath) => {
+  return deleteTranscriptFile(metaPath);
+});
+
+ipcMain.handle('transcript:list', async (_event, videoPath) => {
+  if (!videoPath) return [];
+  return listTranscriptsForVideo(videoPath);
+});
+
+ipcMain.handle('transcript:resolve', async (_event, videoPath, opts = {}) => {
+  if (!videoPath) return null;
+  return pickTranscriptForVideo(videoPath, opts || {});
 });
 
 // ─── IPC: Open video file dialog (Player tab) ────────────────────────────────
 ipcMain.handle('dialog:openVideo', async () => {
   if (isE2E && e2eVideoPath()) {
-    return readVideoPayload(e2eVideoPath());
+    const p = e2eVideoPath();
+    return readVideoPayload(canonicalizeVideoPath(p) || p);
   }
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open Video File',
@@ -720,7 +980,8 @@ ipcMain.handle('dialog:openVideo', async () => {
   });
 
   if (result.canceled || result.filePaths.length === 0) return null;
-  return readVideoPayload(result.filePaths[0]);
+  const videoPath = canonicalizeVideoPath(result.filePaths[0]) || result.filePaths[0];
+  return readVideoPayload(videoPath);
 });
 
 // ─── IPC: Get app version ─────────────────────────────────────────────────────

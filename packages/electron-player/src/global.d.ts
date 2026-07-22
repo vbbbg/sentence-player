@@ -1,22 +1,37 @@
 export {};
 
+type VideoLoadOpts = {
+  model?: string;
+  metaPath?: string;
+};
+
+type VideoPayload = {
+  videoPath: string;
+  metadata: any;
+  metaPath?: string | null;
+  model?: string | null;
+  fileUrl?: string;
+} | null;
+
+type TranscriptResolveResult = {
+  metaPath: string | null;
+  metadata: any;
+  model: string | null;
+} | null;
+
 declare global {
   interface Window {
     electronAPI: {
-      loadVideoByPath: (videoPath: string) => Promise<{
-        videoPath: string;
-        metadata: any;
-        metaPath?: string;
-        fileUrl?: string;
-      } | null>;
-      openVideo: () => Promise<{
-        videoPath: string;
-        metadata: any;
-        metaPath?: string;
-        fileUrl?: string;
-      } | null>;
+      loadVideoByPath: (videoPath: string, opts?: VideoLoadOpts) => Promise<VideoPayload>;
+      loadVideo: (videoPath: string, opts?: VideoLoadOpts) => Promise<VideoPayload>;
+      openVideo: () => Promise<VideoPayload>;
       getVersion: () => Promise<string>;
       toMediaUrl: (absolutePath: string) => string;
+      transcript: {
+        delete: (metaPath: string) => Promise<{ ok: boolean; deleted?: boolean; error?: string }>;
+        list: (videoPath: string) => Promise<{ model: string; metaPath: string; mtime: number }[]>;
+        resolve: (videoPath: string, opts?: VideoLoadOpts) => Promise<TranscriptResolveResult>;
+      };
       transcribe: {
         openFile: () => Promise<string | null>;
         openModelsDir: () => Promise<{
@@ -41,7 +56,16 @@ declare global {
           videoPath: string;
           model: string;
           localModelsDir?: string | null;
-        }) => Promise<{ ok: boolean; error?: string }>;
+        }) => Promise<{
+          ok: boolean;
+          error?: string;
+          reused?: boolean;
+          outputPath?: string;
+          total_segments?: number;
+          language?: string;
+          model?: string;
+          videoPath?: string;
+        }>;
         cancel: () => Promise<void>;
         onProgress: (cb: (data: any) => void) => void;
         offProgress: () => void;

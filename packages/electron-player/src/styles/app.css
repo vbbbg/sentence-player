@@ -388,6 +388,30 @@ html, body {
   background: rgba(52,211,153,0.08);
 }
 
+.transcript-model-select {
+  max-width: 88px;
+  font-size: 10px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-glass);
+  color: var(--text-secondary);
+  outline: none;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.transcript-model-select:hover:not(:disabled),
+.transcript-model-select:focus {
+  border-color: var(--border-active);
+  color: var(--text-primary);
+}
+
+.transcript-model-select:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
 #seg-counter {
   font-size: 10px;
   font-variant-numeric: tabular-nums;

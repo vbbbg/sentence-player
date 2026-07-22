@@ -31,18 +31,39 @@ try {
   // ignore
 }
 
-export function getPlaylist() {
-  return readStore(KEYS.playlist);
+/** Migrate old playlist rows (no model) into the new shape once. */
+function normalizePlaylist(list) {
+  return list.map((item) => ({
+    ...item,
+    model: item.model || null,
+    hasMeta: !!item.hasMeta,
+  }));
 }
 
-export function upsertPlaylistItem({ videoPath, hasMeta, metaPath }) {
+export function getPlaylist() {
+  return normalizePlaylist(readStore(KEYS.playlist));
+}
+
+function playlistKey(videoPath, model) {
+  return `${videoPath}::${model || ''}`;
+}
+
+/**
+ * Upsert a playlist row. Same video + different model = separate rows.
+ * Opening a video without a transcript uses model=null.
+ */
+export function upsertPlaylistItem({ videoPath, hasMeta, metaPath, model }) {
   if (!videoPath) return getPlaylist();
-  const list = getPlaylist().filter((x) => x.videoPath !== videoPath);
+  const modelKey = model || null;
+  const list = getPlaylist().filter(
+    (x) => playlistKey(x.videoPath, x.model) !== playlistKey(videoPath, modelKey),
+  );
   list.unshift({
     id: uid(),
     videoPath,
     name: basename(videoPath),
-    metaPath: metaPath || `${videoPath}.sentences.json`,
+    model: modelKey,
+    metaPath: metaPath || null,
     hasMeta: !!hasMeta,
     addedAt: Date.now(),
   });
@@ -51,36 +72,28 @@ export function upsertPlaylistItem({ videoPath, hasMeta, metaPath }) {
   return next;
 }
 
-export function markHasMeta(videoPath) {
-  if (!videoPath) return getPlaylist();
-  const list = getPlaylist();
-  let changed = false;
-  for (const item of list) {
-    if (item.videoPath === videoPath && !item.hasMeta) {
-      item.hasMeta = true;
-      changed = true;
-    }
-  }
-  if (changed) writeStore(KEYS.playlist, list);
-  return list;
-}
-
 export function removePlaylistItem(id) {
   const next = getPlaylist().filter((x) => x.id !== id);
   writeStore(KEYS.playlist, next);
   return next;
 }
 
-/** Upsert / mark playlist after a successful transcription. */
-export function markTranscribed({ videoPath, outputPath }) {
+export function findPlaylistItem(id) {
+  return getPlaylist().find((x) => x.id === id) || null;
+}
+
+/** After transcription: one playlist entry per video+model. */
+export function markTranscribed({ videoPath, outputPath, model }) {
   if (!videoPath) return getPlaylist();
-  const pl = getPlaylist();
-  const existing = pl.find((x) => x.videoPath === videoPath);
-  if (existing) {
-    existing.hasMeta = true;
-    if (outputPath) existing.metaPath = outputPath;
-    writeStore(KEYS.playlist, pl);
-    return pl;
-  }
-  return upsertPlaylistItem({ videoPath, hasMeta: true, metaPath: outputPath });
+  return upsertPlaylistItem({
+    videoPath,
+    hasMeta: true,
+    metaPath: outputPath || null,
+    model: model || null,
+  });
+}
+
+export function formatModelLabel(model) {
+  if (!model) return '无字幕';
+  return String(model);
 }

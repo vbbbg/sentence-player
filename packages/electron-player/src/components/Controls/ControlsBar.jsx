@@ -1,3 +1,5 @@
+import { formatModelLabel } from '../../lib/libraryStore';
+
 import ProgressBar from './ProgressBar';
 
 export default function ControlsBar({
@@ -24,7 +26,20 @@ export default function ControlsBar({
     segLabel,
     metaLabel,
     metaLoaded,
+    currentModel,
+    availableTranscripts,
+    switchTranscript,
   } = player;
+
+  const showTranscriptSwitch = availableTranscripts.length > 0;
+  const sortedTranscripts = [...availableTranscripts].sort((a, b) => {
+    if (a.model === 'small' && b.model !== 'small') return -1;
+    if (b.model === 'small' && a.model !== 'small') return 1;
+    return String(a.model).localeCompare(String(b.model));
+  });
+  const selectValue = sortedTranscripts.some((t) => t.model === currentModel)
+    ? currentModel
+    : (sortedTranscripts[0]?.model || '');
 
   return (
     <div id="controls">
@@ -89,6 +104,27 @@ export default function ControlsBar({
 
         <div id="right-controls">
           <span id="seg-counter">{segLabel}</span>
+          {showTranscriptSwitch ? (
+            <select
+              id="transcript-model-select"
+              className="transcript-model-select"
+              aria-label="切换字幕"
+              title="切换字幕"
+              value={selectValue}
+              disabled={sortedTranscripts.length < 2}
+              onChange={(e) => {
+                const model = e.target.value;
+                if (!model || model === currentModel) return;
+                void switchTranscript({ model });
+              }}
+            >
+              {sortedTranscripts.map((t) => (
+                <option key={t.metaPath || t.model} value={t.model}>
+                  {formatModelLabel(t.model)}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <span id="meta-badge" className={metaLoaded ? 'loaded' : ''}>{metaLabel}</span>
           <button className="ctrl-btn sm" data-tip="全屏 (F)" onClick={toggleFullscreen}>⛶</button>
         </div>
