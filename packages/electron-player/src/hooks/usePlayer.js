@@ -15,8 +15,6 @@ export function usePlayer() {
   const [currentVideoPath, setCurrentVideoPath] = useState(null);
   const [hasVideo, setHasVideo] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-  const [volume, setVolume] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [thumbJump, setThumbJump] = useState(false);
@@ -154,41 +152,10 @@ export function usePlayer() {
     else video.pause();
   }, []);
 
-  const seekBy = useCallback((delta) => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.currentTime = Math.min(
-      video.duration || 0,
-      Math.max(0, video.currentTime + delta)
-    );
-  }, []);
-
   const seekToRatio = useCallback((ratio) => {
     const video = videoRef.current;
     if (!video) return;
     video.currentTime = Math.min(1, Math.max(0, ratio)) * (video.duration || 0);
-  }, []);
-
-  const toggleMute = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    const next = !video.muted;
-    video.muted = next;
-    setIsMuted(next);
-  }, []);
-
-  const changeVolume = useCallback((value) => {
-    const video = videoRef.current;
-    if (!video) return;
-    const v = Number(value);
-    video.volume = v;
-    setVolume(v);
-    if (v === 0) {
-      setIsMuted(true);
-    } else {
-      video.muted = false;
-      setIsMuted(false);
-    }
   }, []);
 
   const toggleFullscreen = useCallback(() => {
@@ -262,17 +229,6 @@ export function usePlayer() {
           e.preventDefault();
           nextSentence();
           break;
-        case 'ArrowUp':
-          e.preventDefault();
-          changeVolume(Math.min(1, volume + 0.05));
-          break;
-        case 'ArrowDown':
-          e.preventDefault();
-          changeVolume(Math.max(0, volume - 0.05));
-          break;
-        case 'KeyM':
-          toggleMute();
-          break;
         case 'KeyF':
           toggleFullscreen();
           break;
@@ -286,14 +242,11 @@ export function usePlayer() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [
-    changeVolume,
     nextSentence,
     openVideo,
     prevSentence,
     toggleFullscreen,
-    toggleMute,
     togglePlay,
-    volume,
   ]);
 
   const progressPct = duration ? (currentTime / duration) * 100 : 0;
@@ -310,8 +263,6 @@ export function usePlayer() {
     currentVideoPath,
     hasVideo,
     isPlaying,
-    isMuted,
-    volume,
     currentTime,
     duration,
     progressPct,
@@ -328,10 +279,7 @@ export function usePlayer() {
     prevSentence,
     nextSentence,
     togglePlay,
-    seekBy,
     seekToRatio,
-    toggleMute,
-    changeVolume,
     toggleFullscreen,
     bumpPlaylist,
   };

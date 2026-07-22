@@ -1,5 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { fmtTime } from '../../lib/format';
+
+/** Avoid painting hundreds of ticks as a solid “waveform”. */
+function visibleTicks(segments, duration) {
+  if (!duration || !segments?.length) return [];
+  const maxTicks = 48;
+  if (segments.length <= maxTicks) return segments;
+  const step = Math.ceil(segments.length / maxTicks);
+  return segments.filter((_, i) => i % step === 0);
+}
 
 export default function ProgressBar({
   progressPct,
@@ -11,6 +20,10 @@ export default function ProgressBar({
   seekToRatio,
 }) {
   const wrapRef = useRef(null);
+  const ticks = useMemo(
+    () => visibleTicks(segments, duration),
+    [segments, duration],
+  );
 
   useEffect(() => {
     const onMove = (e) => {
@@ -30,34 +43,36 @@ export default function ProgressBar({
     };
   }, [draggingRef, seekToRatio]);
 
+  const seekFromEvent = (e) => {
+    if (!wrapRef.current) return;
+    const rect = wrapRef.current.getBoundingClientRect();
+    const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    seekToRatio(pct);
+  };
+
   return (
-    <div style={{ position: 'relative', paddingBottom: 4 }}>
-      <span id="time-display">
-        {fmtTime(currentTime)} / {fmtTime(duration)}
-      </span>
+    <div id="progress-row">
+      <span id="time-current" className="time-chip">{fmtTime(currentTime)}</span>
       <div
         id="progress-bar-wrap"
         ref={wrapRef}
         onMouseDown={(e) => {
           draggingRef.current = true;
-          const rect = wrapRef.current.getBoundingClientRect();
-          const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-          seekToRatio(pct);
+          seekFromEvent(e);
         }}
       >
         <div id="progress-bg">
           <div id="progress-fill" style={{ width: `${progressPct}%` }} />
         </div>
         <div id="segment-ticks">
-          {duration > 0 &&
-            segments.map((seg) => (
-              <div
-                key={`${seg.id}-${seg.start}`}
-                className="seg-tick"
-                style={{ left: `${(seg.start / duration) * 100}%` }}
-                title={`${fmtTime(seg.start)}: ${String(seg.text || '').slice(0, 60)}`}
-              />
-            ))}
+          {ticks.map((seg) => (
+            <div
+              key={`${seg.id}-${seg.start}`}
+              className="seg-tick"
+              style={{ left: `${(seg.start / duration) * 100}%` }}
+              title={`${fmtTime(seg.start)}: ${String(seg.text || '').slice(0, 60)}`}
+            />
+          ))}
         </div>
         <div
           id="progress-thumb"
@@ -65,6 +80,7 @@ export default function ProgressBar({
           style={{ left: `${progressPct}%` }}
         />
       </div>
+      <span id="time-duration" className="time-chip">{fmtTime(duration)}</span>
     </div>
   );
 }

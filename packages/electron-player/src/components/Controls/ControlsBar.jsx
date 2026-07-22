@@ -10,8 +10,6 @@ export default function ControlsBar({
   const {
     openVideo,
     isPlaying,
-    isMuted,
-    volume,
     progressPct,
     currentTime,
     duration,
@@ -22,9 +20,6 @@ export default function ControlsBar({
     prevSentence,
     nextSentence,
     togglePlay,
-    seekBy,
-    toggleMute,
-    changeVolume,
     toggleFullscreen,
     segLabel,
     metaLabel,
@@ -82,39 +77,12 @@ export default function ControlsBar({
               <line x1="8" y1="23" x2="16" y2="23" />
             </svg>
           </button>
-          <div className="ctrl-divider" />
-          <div id="volume-row">
-            <button className={`ctrl-btn sm${isMuted ? ' active' : ''}`} data-tip="静音 (M)" onClick={toggleMute}>
-              {isMuted || volume === 0 ? '🔇' : '🔊'}
-            </button>
-            <input
-              type="range"
-              id="volume-slider"
-              min="0"
-              max="1"
-              step="0.02"
-              value={volume}
-              onChange={(e) => changeVolume(e.target.value)}
-            />
-          </div>
         </div>
 
         <div id="center-controls">
           <button className="ctrl-btn md" data-tip="上一句 (←)" onClick={prevSentence}>⏮</button>
-          <button className="ctrl-btn sm" data-tip="后退 5s" onClick={() => seekBy(-5)}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z" />
-              <text x="12" y="16" textAnchor="middle" fontSize="6" fontFamily="Inter,sans-serif" fill="currentColor">5</text>
-            </svg>
-          </button>
           <button className="ctrl-btn lg" data-tip="播放/暂停 (Space)" onClick={togglePlay}>
             {isPlaying ? '⏸' : '▶'}
-          </button>
-          <button className="ctrl-btn sm" data-tip="前进 5s" onClick={() => seekBy(5)}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z" />
-              <text x="12" y="16" textAnchor="middle" fontSize="6" fontFamily="Inter,sans-serif" fill="currentColor">5</text>
-            </svg>
           </button>
           <button className="ctrl-btn md" data-tip="下一句 (→)" onClick={nextSentence}>⏭</button>
         </div>
