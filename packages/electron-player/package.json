@@ -4,9 +4,13 @@
   "description": "Sentence-aware Electron video player",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "dev": "electron . --dev",
-    "prebuild": "pnpm --dir ../whisper-transcriber run build:bin",
+    "dev:vite": "vite",
+    "dev:electron": "node ./scripts/ensure-electron.js && wait-on http://127.0.0.1:5173 && node ./scripts/run-electron.js . --dev",
+    "dev": "concurrently -k -n vite,electron -c cyan,magenta \"vite\" \"pnpm dev:electron\"",
+    "postinstall": "node ./scripts/ensure-electron.js",
+    "start": "pnpm build:renderer && node ./scripts/ensure-electron.js && node ./scripts/run-electron.js .",
+    "build:renderer": "vite build",
+    "prebuild": "pnpm build:renderer && pnpm --dir ../whisper-transcriber run build:bin",
     "build": "electron-builder",
     "build:mac": "pnpm prebuild && electron-builder --mac",
     "build:win": "pnpm prebuild && electron-builder --win",
@@ -16,11 +20,16 @@
   "author": "Sentence Player",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^31.0.0",
-    "electron-builder": "^25.1.8"
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^43.2.0",
+    "electron-builder": "^25.1.8",
+    "vite": "^6.0.7",
+    "wait-on": "^8.0.2"
   },
   "dependencies": {
-    "plyr": "^3.7.8"
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "build": {
     "appId": "com.sentenceplayer.app",
@@ -31,13 +40,18 @@
     "files": [
       "main.js",
       "preload.js",
-      "renderer/**/*",
+      "renderer-dist/**/*",
       "package.json"
     ],
     "extraResources": [
       {
         "from": "../whisper-transcriber/dist/transcribe",
         "to": "transcribe"
+      },
+      {
+        "from": "../whisper-transcriber/models",
+        "to": "models",
+        "filter": ["**/*"]
       }
     ],
     "mac": {

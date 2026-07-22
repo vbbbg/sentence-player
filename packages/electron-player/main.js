@@ -1,7 +1,22 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
+
+// Must be called before app ready (Electron 43+).
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      bypassCSP: true,
+    },
+  },
+]);
 
 let mainWindow;
 let transcribeProcess = null;  // Currently running transcription child process
@@ -23,19 +38,22 @@ function createWindow() {
     },
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-
-  if (process.argv.includes('--dev')) {
+  const isDev = process.argv.includes('--dev');
+  if (isDev) {
+    mainWindow.loadURL('http://127.0.0.1:5173');
     mainWindow.webContents.openDevTools({ mode: 'detach' });
+  } else {
+    mainWindow.loadFile(path.join(__dirname, 'renderer-dist', 'index.html'));
   }
 }
 
 // ─── Custom protocol: media:// → maps to local files ─────────────────────────
 // This lets the renderer safely request local media via media://absolute/path
 app.whenReady().then(() => {
-  protocol.registerFileProtocol('media', (request, callback) => {
-    const filePath = decodeURIComponent(request.url.replace('media://', ''));
-    callback({ path: filePath });
+  protocol.handle('media', (request) => {
+    const raw = request.url.replace(/^media:\/\//, '');
+    const filePath = decodeURIComponent(raw);
+    return net.fetch(pathToFileURL(filePath).href);
   });
 
   createWindow();
@@ -61,16 +79,48 @@ function getModelCacheDir() {
   return path.join(app.getPath('userData'), 'whisper-models');
 }
 
+/** Offline models/<size>/ directories: packaged resources, else monorepo models/ */
+function getLocalModelsDir() {
+  if (app.isPackaged) {
+    const bundled = path.join(process.resourcesPath, 'models');
+    if (fs.existsSync(bundled)) return bundled;
+  }
+  const repoModels = path.join(__dirname, '..', 'whisper-transcriber', 'models');
+  if (fs.existsSync(repoModels)) return repoModels;
+  // Also accept models copied under userData/whisper-models/local
+  const userLocal = path.join(getModelCacheDir(), 'local');
+  if (fs.existsSync(userLocal)) return userLocal;
+  return null;
+}
+
 function resolveHfEndpoint(modelSource) {
   // Default: China mirror. Official Hub is opt-in.
   if (modelSource === 'official') return 'https://huggingface.co';
   return 'https://hf-mirror.com';
 }
 
+function resolveDevPython() {
+  const base = path.join(__dirname, '..', 'whisper-transcriber');
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(base, '.venv-build', 'Scripts', 'python.exe'),
+        path.join(base, '.venv', 'Scripts', 'python.exe'),
+      ]
+    : [
+        path.join(base, '.venv-build', 'bin', 'python3'),
+        path.join(base, '.venv', 'bin', 'python3'),
+      ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+
 function getTranscriberCmd(videoPath, model, language, modelSource) {
   const binName = process.platform === 'win32' ? 'transcribe.exe' : 'transcribe';
   const packagedBin = path.join(process.resourcesPath, 'transcribe', binName);
   const downloadRoot = getModelCacheDir();
+  const localModelsDir = getLocalModelsDir();
   const hfEndpoint = resolveHfEndpoint(modelSource);
 
   let cmd;
@@ -86,23 +136,18 @@ function getTranscriberCmd(videoPath, model, language, modelSource) {
     args = [videoPath, '--model', model, '--progress'];
   } else {
     const script = path.join(__dirname, '..', 'whisper-transcriber', 'transcribe.py');
-    const venvPython = path.join(
-      __dirname, '..', 'whisper-transcriber', '.venv',
-      process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python3'
-    );
     if (!fs.existsSync(script)) {
       return { error: `找不到转录脚本: ${script}` };
     }
-    cmd = fs.existsSync(venvPython)
-      ? venvPython
-      : (process.platform === 'win32' ? 'python' : 'python3');
+    cmd = resolveDevPython();
     args = [script, videoPath, '--model', model, '--progress'];
   }
 
   if (language) args.push('--language', language);
   args.push('--download-root', downloadRoot);
   args.push('--hf-endpoint', hfEndpoint);
-  return { cmd, args, downloadRoot, hfEndpoint };
+  if (localModelsDir) args.push('--local-models-dir', localModelsDir);
+  return { cmd, args, downloadRoot, hfEndpoint, localModelsDir };
 }
 
 // ─── IPC: Start transcription ─────────────────────────────────────────────────
@@ -118,9 +163,10 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, language, m
     return { ok: false, error: resolved.error };
   }
 
-  const { cmd, args, downloadRoot, hfEndpoint } = resolved;
+  const { cmd, args, downloadRoot, hfEndpoint, localModelsDir } = resolved;
   console.log('[main] Spawning transcriber:', cmd, ...args);
   console.log('[main] Model cache:', downloadRoot, 'HF endpoint:', hfEndpoint);
+  console.log('[main] Local models dir:', localModelsDir || '(none)');
 
   fs.mkdirSync(downloadRoot, { recursive: true });
 

@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+.pnpm-store/
 __pycache__/
 *.py[cod]
 .Python
@@ -11,12 +12,16 @@ venv/
 # Electron build output
 packages/electron-player/out/
 packages/electron-player/dist/
+packages/electron-player/renderer-dist/
 
 # Whisper PyInstaller / build venv
 packages/whisper-transcriber/.venv/
 packages/whisper-transcriber/.venv-build/
 packages/whisper-transcriber/build/
 packages/whisper-transcriber/dist/
+
+# Offline Whisper models (download via download-models.sh; large)
+packages/whisper-transcriber/models/
 
 # Whisper model cache (large, download on demand)
 ~/.cache/huggingface/

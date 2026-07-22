@@ -30,7 +30,7 @@ sentence-player/
 | Package | Description |
 |---------|-------------|
 | [`whisper-transcriber`](packages/whisper-transcriber/README.md) | Python CLI using `faster-whisper` to produce `.sentences.json` |
-| [`electron-player`](packages/electron-player/README.md) | Electron + Plyr video player with sentence navigation |
+| [`electron-player`](packages/electron-player/README.md) | Electron + React video player with sentence navigation |
 
 ## Quick Start
 
@@ -47,7 +47,9 @@ pnpm build
 
 > First `pnpm build` / `pnpm build:mac` will compile the Whisper CLI via PyInstaller (one-time, large download). Output: `packages/electron-player/dist/`.
 
-> 国内用户：应用默认从 [hf-mirror.com](https://hf-mirror.com) 下载 Whisper 模型；首次使用需联网，之后走本地缓存。
+> 国内用户：先下载模型到本地再打包/使用：
+> `cd packages/whisper-transcriber && bash ./download-models.sh small`
+> 应用会优先从 `models/<size>/` 本地加载。
 
 ```bash
 # Transcribe a video (Python)
@@ -64,7 +66,8 @@ python transcribe.py /path/to/video.mp4
 | `Space` | Play / Pause |
 | `←` | Previous sentence (or start of current) |
 | `→` | Next sentence |
-| `S` | Toggle subtitle overlay |
 | `M` | Mute / Unmute |
 | `F` | Toggle fullscreen |
 | `O` | Open video file |
+| `P` | Playlist / history |
+| `T` | Transcribe drawer |

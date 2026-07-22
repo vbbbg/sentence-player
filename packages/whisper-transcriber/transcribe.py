@@ -29,6 +29,16 @@ from typing import Optional
 # Must be set before huggingface_hub / faster_whisper network calls.
 _DEFAULT_HF_ENDPOINT = "https://hf-mirror.com"
 
+# Size name → Hugging Face repo id used by faster-whisper
+_MODEL_REPOS = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "base": "Systran/faster-whisper-base",
+    "small": "Systran/faster-whisper-small",
+    "medium": "Systran/faster-whisper-medium",
+    "large-v2": "Systran/faster-whisper-large-v2",
+    "large-v3": "Systran/faster-whisper-large-v3",
+}
+
 
 def _emit(data: dict) -> None:
     """Write a JSON Line to stdout and flush immediately (for GUI progress mode)."""
@@ -44,6 +54,48 @@ def _configure_hf_endpoint(endpoint: Optional[str]) -> str:
         resolved = os.environ.get("HF_ENDPOINT", _DEFAULT_HF_ENDPOINT).rstrip("/")
     os.environ["HF_ENDPOINT"] = resolved
     return resolved
+
+
+def _looks_like_model_dir(path: Path) -> bool:
+    if not path.is_dir():
+        return False
+    markers = (
+        "model.bin",
+        "model.safetensors",
+        "config.json",
+        "tokenizer.json",
+        "vocabulary.txt",
+        "vocabulary.json",
+    )
+    return any((path / name).exists() for name in markers)
+
+
+def resolve_model_path(
+    model_size: str,
+    local_models_dir: Optional[str] = None,
+    download_root: Optional[str] = None,
+) -> tuple:
+    """
+    Prefer an on-disk model directory for offline use.
+    Returns (model_path_or_size, local_files_only).
+    """
+    candidates = []
+    if local_models_dir:
+        candidates.append(Path(local_models_dir) / model_size)
+    if download_root:
+        # Our download-models script layout mirrored under download_root/local/<size>
+        candidates.append(Path(download_root) / "local" / model_size)
+        candidates.append(Path(download_root) / model_size)
+
+    # Dev / repo default: packages/whisper-transcriber/models/<size>
+    script_models = Path(__file__).resolve().parent / "models" / model_size
+    candidates.append(script_models)
+
+    for path in candidates:
+        if _looks_like_model_dir(path):
+            return str(path), True
+
+    return model_size, False
 
 
 def _is_network_error(exc: BaseException) -> bool:
@@ -73,16 +125,26 @@ def transcribe(
     progress_mode: bool = False,
     download_root: Optional[str] = None,
     hf_endpoint: Optional[str] = None,
+    local_models_dir: Optional[str] = None,
 ) -> dict:
     """
     Transcribe a video/audio file using faster-whisper and return segment metadata.
     """
     endpoint = _configure_hf_endpoint(hf_endpoint)
+    model_ref, local_only = resolve_model_path(
+        model_size,
+        local_models_dir=local_models_dir,
+        download_root=download_root,
+    )
 
     try:
         from faster_whisper import WhisperModel
     except ImportError:
-        msg = "faster-whisper not installed. Run: pip install faster-whisper"
+        msg = (
+            "faster-whisper not installed. "
+            "Dev: use packages/whisper-transcriber/.venv-build "
+            "(run build-bin.sh once). Packaged app: reinstall with bundled transcribe binary."
+        )
         if progress_mode:
             _emit({"type": "error", "message": msg})
             sys.exit(1)
@@ -116,20 +178,28 @@ def transcribe(
 
     if progress_mode:
         _emit({"type": "start", "source": input_path.name})
-        _emit({
-            "type": "status",
-            "message": f"准备模型 {model_size}（首次使用将从 {endpoint} 下载，可续传）…",
-        })
+        if local_only:
+            _emit({
+                "type": "status",
+                "message": f"从本地加载模型 {model_size}…",
+            })
+        else:
+            _emit({
+                "type": "status",
+                "message": f"准备模型 {model_size}（本地未找到，将从 {endpoint} 下载）…",
+            })
     else:
         print(f"[INFO] HF endpoint: {endpoint}")
+        print(f"[INFO] Model: {model_ref} (local_only={local_only})")
         print(f"[INFO] Loading Whisper model: {model_size} (device={device}, compute={compute_type})")
 
     try:
         model = WhisperModel(
-            model_size,
+            model_ref,
             device=device,
             compute_type=compute_type,
-            download_root=download_root,
+            download_root=None if local_only else download_root,
+            local_files_only=local_only,
         )
 
         if progress_mode:
@@ -273,6 +343,11 @@ Examples:
         default=None,
         help="Hugging Face Hub endpoint (default: https://hf-mirror.com)",
     )
+    parser.add_argument(
+        "--local-models-dir",
+        default=None,
+        help="Directory containing offline models/<size>/ folders",
+    )
 
     args = parser.parse_args()
     transcribe(
@@ -284,6 +359,7 @@ Examples:
         progress_mode=args.progress,
         download_root=args.download_root,
         hf_endpoint=args.hf_endpoint,
+        local_models_dir=args.local_models_dir,
     )
 
 
