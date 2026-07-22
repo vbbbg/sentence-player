@@ -484,23 +484,6 @@ html, body {
   color: var(--text-muted);
 }
 
-.btn-text {
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 12px;
-  padding: 6px 10px;
-  cursor: pointer;
-  transition: all var(--transition);
-}
-.btn-text:hover {
-  color: var(--text-primary);
-  border-color: var(--border-active);
-  background: var(--accent-dim);
-}
-
 .panel-list {
   flex: 1;
   overflow-y: auto;
