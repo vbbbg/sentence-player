@@ -4,6 +4,13 @@ const fs = require('fs');
 const { Readable } = require('stream');
 const { spawn } = require('child_process');
 
+const isE2E = process.env.SP_E2E === '1' || process.argv.includes('--e2e');
+
+// Isolate e2e runs from the developer's real userData (playlist, jobs, models).
+if (isE2E && process.env.SP_E2E_USER_DATA) {
+  app.setPath('userData', process.env.SP_E2E_USER_DATA);
+}
+
 // Privileged custom scheme for local video. Path goes in ?p= so /Users/...
 // is never misparsed as a URL host.
 protocol.registerSchemesAsPrivileged([
@@ -22,6 +29,19 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow;
 let transcribeProcess = null;  // Currently running transcription child process
+let mockTranscribeCancel = null;
+
+function e2eVideoPath() {
+  return process.env.SP_E2E_VIDEO || null;
+}
+
+function e2eModelsDir() {
+  return process.env.SP_E2E_MODELS_DIR || null;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 const MIME_BY_EXT = {
   '.mp4': 'video/mp4',
@@ -148,7 +168,9 @@ function createWindow() {
   const isDev = process.argv.includes('--dev');
   if (isDev) {
     mainWindow.loadURL('http://127.0.0.1:5173');
-    mainWindow.webContents.openDevTools({ mode: 'detach' });
+    if (!isE2E) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
   } else {
     mainWindow.loadFile(path.join(__dirname, 'renderer-dist', 'index.html'));
   }
@@ -320,10 +342,113 @@ function getTranscriberCmd(videoPath, model, localModelsDir) {
   return { cmd, args, downloadRoot, hfEndpoint, localModelsDir: modelsDir };
 }
 
+/**
+ * Fast fake Whisper for e2e: writes .sentences.json and emits the same progress
+ * events as the real transcriber, without downloading models.
+ */
+function startMockTranscribe({ videoPath, model, localModelsDir }) {
+  if (transcribeProcess) {
+    return { ok: false, error: '已有转录任务正在运行' };
+  }
+  if (!localModelsDir) {
+    return { ok: false, error: '请先加载视频处理文件夹（模型目录）' };
+  }
+  if (!videoPath || !fs.existsSync(videoPath)) {
+    return { ok: false, error: '视频文件不存在' };
+  }
+
+  let cancelled = false;
+  const mockHandle = {
+    kill() {
+      cancelled = true;
+    },
+  };
+  transcribeProcess = mockHandle;
+  mockTranscribeCancel = () => {
+    cancelled = true;
+  };
+
+  const send = (msg) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('transcribe:progress', msg);
+    }
+  };
+
+  const release = () => {
+    if (transcribeProcess === mockHandle) transcribeProcess = null;
+    mockTranscribeCancel = null;
+  };
+
+  (async () => {
+    try {
+      send({ type: 'start' });
+      await sleep(40);
+      if (cancelled) {
+        release();
+        send({ type: 'error', message: '转录已取消' });
+        return;
+      }
+
+      send({ type: 'status', message: 'e2e mock: 模型已就绪' });
+      await sleep(40);
+
+      const segments = [
+        { id: 0, start: 1.0, end: 2.5, text: 'First sentence for e2e.' },
+        { id: 1, start: 4.0, end: 5.5, text: 'Second sentence for e2e.' },
+        { id: 2, start: 8.0, end: 9.5, text: 'Third sentence for e2e.' },
+      ];
+
+      for (let i = 0; i < segments.length; i += 1) {
+        if (cancelled) {
+          release();
+          send({ type: 'error', message: '转录已取消' });
+          return;
+        }
+        send({
+          type: 'segment',
+          index: i,
+          percent: Math.round(((i + 1) / segments.length) * 100),
+          segment: segments[i],
+        });
+        await sleep(40);
+      }
+
+      const outputPath = `${videoPath}.sentences.json`;
+      const metadata = {
+        version: '1.0',
+        source: path.basename(videoPath),
+        duration: 30,
+        language: 'en',
+        language_probability: 1,
+        model: model || 'small',
+        segments,
+      };
+      fs.writeFileSync(outputPath, JSON.stringify(metadata, null, 2), 'utf-8');
+      release();
+      send({
+        type: 'done',
+        total_segments: segments.length,
+        elapsed: 0.2,
+        language: 'en',
+        output_path: outputPath,
+      });
+    } catch (err) {
+      release();
+      send({ type: 'error', message: err.message || String(err) });
+    }
+  })();
+
+  return { ok: true };
+}
+
 // ─── IPC: Start transcription ─────────────────────────────────────────────────
 // Spawns the Python transcriber and streams JSON Lines progress to renderer.
 // Returns { ok: true } immediately; progress arrives via 'transcribe:progress' events.
 ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModelsDir }) => {
+  if (isE2E && process.env.SP_E2E_MOCK_TRANSCRIBE !== '0') {
+    return startMockTranscribe({ videoPath, model, localModelsDir });
+  }
+
   if (transcribeProcess) {
     return { ok: false, error: '已有转录任务正在运行' };
   }
@@ -432,6 +557,10 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
 
 // ─── IPC: Cancel transcription ────────────────────────────────────────────────
 ipcMain.handle('transcribe:cancel', () => {
+  if (mockTranscribeCancel) {
+    mockTranscribeCancel();
+    mockTranscribeCancel = null;
+  }
   if (transcribeProcess) {
     transcribeProcess.kill('SIGTERM');
     transcribeProcess = null;
@@ -440,6 +569,9 @@ ipcMain.handle('transcribe:cancel', () => {
 
 // ─── IPC: Open video file dialog (Process tab) ───────────────────────────────
 ipcMain.handle('dialog:openVideoForProcess', async () => {
+  if (isE2E && e2eVideoPath()) {
+    return e2eVideoPath();
+  }
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '选择要转录的视频',
     filters: [
@@ -458,6 +590,9 @@ ipcMain.handle('dialog:openVideoForProcess', async () => {
 
 // ─── IPC: Pick / scan local Whisper models folder ────────────────────────────
 ipcMain.handle('dialog:openModelsDir', async (event) => {
+  if (isE2E && e2eModelsDir()) {
+    return scanModelsInDir(e2eModelsDir());
+  }
   const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
   if (win && !win.isDestroyed()) {
     win.focus();
@@ -482,6 +617,9 @@ ipcMain.handle('file:loadVideo', async (_event, videoPath) => {
 
 // ─── IPC: Open video file dialog (Player tab) ────────────────────────────────
 ipcMain.handle('dialog:openVideo', async () => {
+  if (isE2E && e2eVideoPath()) {
+    return readVideoPayload(e2eVideoPath());
+  }
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open Video File',
     filters: [
@@ -500,6 +638,13 @@ ipcMain.handle('dialog:openVideo', async () => {
 
 // ─── IPC: Open metadata file dialog (manual selection) ───────────────────────
 ipcMain.handle('dialog:openMeta', async () => {
+  if (isE2E && process.env.SP_E2E_META) {
+    try {
+      return JSON.parse(fs.readFileSync(process.env.SP_E2E_META, 'utf-8'));
+    } catch {
+      return null;
+    }
+  }
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open Sentences Metadata (.sentences.json)',
     filters: [

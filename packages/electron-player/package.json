@@ -10,20 +10,30 @@
     "postinstall": "node ./scripts/ensure-electron.js",
     "start": "pnpm build:renderer && node ./scripts/ensure-electron.js && node ./scripts/run-electron.js .",
     "build:renderer": "vite build",
+    "prepare:e2e": "node ./e2e/prepare-fixtures.mjs",
+    "test:e2e": "pnpm prepare:e2e && pnpm build:renderer && node ./scripts/ensure-electron.js && node ./scripts/run-e2e.js",
     "prebuild": "pnpm build:renderer && pnpm --dir ../whisper-transcriber run build:bin",
     "build": "electron-builder",
     "build:mac": "pnpm prebuild && electron-builder --mac",
     "build:win": "pnpm prebuild && electron-builder --win",
     "build:linux": "pnpm prebuild && electron-builder --linux"
   },
-  "keywords": ["video", "player", "electron", "whisper", "sentence"],
+  "keywords": [
+    "video",
+    "player",
+    "electron",
+    "whisper",
+    "sentence"
+  ],
   "author": "Sentence Player",
   "license": "MIT",
   "devDependencies": {
+    "@playwright/test": "^1.61.1",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "electron": "^43.2.0",
     "electron-builder": "^25.1.8",
+    "playwright": "^1.61.1",
     "vite": "^6.0.7",
     "wait-on": "^8.0.2"
   },
@@ -51,18 +61,27 @@
       {
         "from": "../whisper-transcriber/models",
         "to": "models",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "mac": {
       "category": "public.app-category.entertainment",
-      "target": ["dmg", "zip"]
+      "target": [
+        "dmg",
+        "zip"
+      ]
     },
     "win": {
-      "target": ["nsis"]
+      "target": [
+        "nsis"
+      ]
     },
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "category": "AudioVideo"
     }
   }

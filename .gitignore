@@ -50,3 +50,11 @@ pnpm-debug.log*
 .env.local
 
 *.mp4
+
+# E2E fixtures (sample.mp4 is downloaded by prepare:e2e; allow tracked helpers)
+!packages/electron-player/e2e/fixtures/models/
+!packages/electron-player/e2e/fixtures/models/**
+packages/electron-player/e2e/fixtures/sample.mp4
+packages/electron-player/e2e/fixtures/*.sentences.json
+packages/electron-player/test-results/
+packages/electron-player/playwright-report/

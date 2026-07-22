@@ -9,6 +9,7 @@
     "build": "pnpm --filter electron-player build",
     "build:mac": "pnpm --filter electron-player build:mac",
     "build:win": "pnpm --filter electron-player build:win",
-    "build:linux": "pnpm --filter electron-player build:linux"
+    "build:linux": "pnpm --filter electron-player build:linux",
+    "test:e2e": "pnpm --filter electron-player test:e2e"
   }
 }
