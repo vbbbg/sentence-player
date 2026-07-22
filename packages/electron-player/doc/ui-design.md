@@ -161,3 +161,11 @@
 | 空状态 | `src/components/VideoArea/EmptyState.jsx` |
 
 修订本规范时，请同步改代码与本文，避免文档漂移。
+
+---
+
+## 12. 模型
+
+- **内置 Small**：始终在模型列表中（「Small — 内置」），清除「额外模型目录」不会去掉它；与用户目录中的 `small` 冲突时以内置为准。
+- **额外模型目录**：可选；选择后与内置列表合并。清除只移除额外目录。
+- 打包仅附带 `models/small`；`prebuild` 会执行 `download:models:small`。

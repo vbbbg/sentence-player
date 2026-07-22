@@ -107,16 +107,17 @@ export default function TranscribeDrawer({ transcribe }) {
             </button>
 
             <div className="tx-field">
-              <div className="tx-field-label">模型目录</div>
+              <div className="tx-field-label">额外模型目录</div>
               <div className="tx-folder-row">
                 <button type="button" className="tx-folder-btn truncate" onClick={openModelsDir} title={modelsDir || ''}>
-                  {modelsDir ? basename(modelsDir) : '选择文件夹…'}
+                  {modelsDir ? basename(modelsDir) : '添加其他模型…'}
                 </button>
                 {modelsDir && (
-                  <button type="button" className="tx-icon-btn" title="清除" onClick={clearModelsDir}>✕</button>
+                  <button type="button" className="tx-icon-btn" title="移除额外目录（内置 Small 保留）" onClick={clearModelsDir}>✕</button>
                 )}
               </div>
               {modelsDir && <div className="tx-folder-path" title={modelsDir}>{modelsDir}</div>}
+              <div className="tx-folder-hint">无需额外目录即可转录（内置 Small）；也可添加 tiny / medium 等</div>
               {modelsError && <div className="models-dir-error">{modelsError}</div>}
             </div>
 

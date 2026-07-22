@@ -29,13 +29,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openFile: () => ipcRenderer.invoke('dialog:openVideoForProcess'),
 
     /**
-     * Pick a models / processing folder and scan for Whisper model subdirs.
-     * @returns {{ dir: string, models: {id,label,path}[], error: string|null } | null}
+     * Pick an extra models folder; results are merged with built-in Small.
+     * @returns {{ dir: string|null, userDir?: string|null, models: {id,label,path,root?,builtin?}[], error: string|null } | null}
      */
     openModelsDir: () => ipcRenderer.invoke('dialog:openModelsDir'),
 
-    /** Re-scan a previously chosen models folder */
+    /** Re-scan / merge catalog for a saved user folder (or null = built-in only) */
     scanModelsDir: (dirPath) => ipcRenderer.invoke('transcribe:scanModelsDir', dirPath),
+
+    /** Same as scanModelsDir; preferred name for initial load */
+    listModels: (dirPath) => ipcRenderer.invoke('transcribe:listModels', dirPath),
 
     /**
      * Start transcription. Returns { ok: true } or { ok: false, error }.

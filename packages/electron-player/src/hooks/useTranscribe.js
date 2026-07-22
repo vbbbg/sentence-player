@@ -95,27 +95,37 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
 
   const applyModelsScan = useCallback((result) => {
     if (!result) return;
-    if (result.error && !result.models?.length) {
-      setModelsDir(result.dir || null);
+    const models = result.models || [];
+    // Only keep a userDir that actually contributed to a successful merge.
+    const userDir = result.userDir || null;
+
+    if (!models.length) {
+      setModelsDir(null);
       setAvailableModels([]);
       setModel('');
-      setModelsError(result.error);
+      setModelsError(result.error || '没有可用模型');
+      localStorage.removeItem(MODELS_DIR_KEY);
       return;
     }
-    setModelsDir(result.dir);
-    setAvailableModels(result.models);
-    setModelsError(result.error || null);
-    localStorage.setItem(MODELS_DIR_KEY, result.dir);
+
+    setModelsDir(userDir);
+    setAvailableModels(models);
+    setModelsError(null);
+    if (userDir) localStorage.setItem(MODELS_DIR_KEY, userDir);
+    else localStorage.removeItem(MODELS_DIR_KEY);
+
     setModel((prev) => {
-      if (prev && result.models.some((m) => m.id === prev)) return prev;
-      const preferred = result.models.find((m) => m.id === 'small') || result.models[0];
+      if (prev && models.some((m) => m.id === prev)) return prev;
+      const preferred = models.find((m) => m.id === 'small') || models[0];
       return preferred?.id || '';
     });
   }, []);
 
   const refreshModelsDir = useCallback(async (dir) => {
-    if (!dir) return;
-    const result = await getElectronAPI().transcribe.scanModelsDir(dir);
+    const api = getElectronAPI().transcribe;
+    const result = typeof api.listModels === 'function'
+      ? await api.listModels(dir || null)
+      : await api.scanModelsDir(dir || null);
     applyModelsScan(result);
   }, [applyModelsScan]);
 
@@ -134,15 +144,16 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
   }, [applyModelsScan]);
 
   const clearModelsDir = useCallback(() => {
-    setModelsDir(null);
-    setAvailableModels([]);
-    setModel('');
-    setModelsError(null);
+    // Only drop the extra user folder; built-in Small remains.
     localStorage.removeItem(MODELS_DIR_KEY);
-  }, []);
+    setModelsDir(null);
+    setModelsError(null);
+    void refreshModelsDir(null);
+  }, [refreshModelsDir]);
 
   useEffect(() => {
-    if (modelsDir) refreshModelsDir(modelsDir);
+    const saved = localStorage.getItem(MODELS_DIR_KEY);
+    void refreshModelsDir(saved || null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- restore once on mount
 
   const show = useCallback(() => {
@@ -305,13 +316,15 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
   }, [onHistory, patchJob, show, startTimer, stopTimer]);
 
   const enqueue = useCallback(() => {
-    if (!filePath || !modelsDir || !model) return;
+    if (!filePath || !model) return;
+    const selected = availableModels.find((m) => m.id === model);
+    const jobModelsDir = selected?.root || modelsDir || null;
     const job = {
       id: uid(),
       videoPath: filePath,
       name: basename(filePath),
       model,
-      modelsDir,
+      modelsDir: jobModelsDir,
       status: 'queued',
       statusText: '排队中…',
       percent: 0,
@@ -325,7 +338,7 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
     setFilePath(null);
     // kick queue on next tick so jobsRef is updated
     queueMicrotask(() => runNext());
-  }, [filePath, model, modelsDir, runNext, syncJobs]);
+  }, [availableModels, filePath, model, modelsDir, runNext, syncJobs]);
 
   const cancelJob = useCallback(async (jobId) => {
     const job = jobsRef.current.find((j) => j.id === jobId);
@@ -387,7 +400,7 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
   useEffect(() => () => stopTimer(), [stopTimer]);
 
   const isTranscribing = jobs.some((j) => j.status === 'running' || j.status === 'queued');
-  const canStart = Boolean(filePath && modelsDir && model);
+  const canStart = Boolean(filePath && model && availableModels.some((m) => m.id === model));
 
   return {
     open,

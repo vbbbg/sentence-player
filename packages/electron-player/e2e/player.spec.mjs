@@ -49,9 +49,9 @@ test('transcribes a video (mocked Whisper) and writes sentences sidecar', async 
     await page.click('#drop-zone');
     await expect(page.locator('#drop-zone')).toHaveClass(/has-file/);
 
-    await page.click('.tx-folder-btn');
-    await expect(page.locator('#model-select')).not.toBeDisabled();
-    await expect(page.locator('#model-select option')).toHaveCount(1);
+    // Built-in Small is available without picking a folder; optional merge still works.
+    await expect(page.locator('#model-select')).not.toBeDisabled({ timeout: 10_000 });
+    await expect(page.locator('#model-select option[value="small"]')).toHaveCount(1);
 
     await expect(page.locator('#btn-start-transcribe')).toBeEnabled();
     await page.click('#btn-start-transcribe');

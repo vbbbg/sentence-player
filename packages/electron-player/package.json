@@ -12,7 +12,7 @@
     "build:renderer": "vite build",
     "prepare:e2e": "node ./e2e/prepare-fixtures.mjs",
     "test:e2e": "pnpm prepare:e2e && pnpm build:renderer && node ./scripts/ensure-electron.js && node ./scripts/run-e2e.js",
-    "prebuild": "pnpm build:renderer && pnpm --dir ../whisper-transcriber run build:bin",
+    "prebuild": "pnpm --dir ../whisper-transcriber run download:models:small && pnpm build:renderer && pnpm --dir ../whisper-transcriber run build:bin",
     "build": "electron-builder",
     "build:mac": "pnpm prebuild && electron-builder --mac",
     "build:win": "pnpm prebuild && electron-builder --win",
@@ -59,8 +59,8 @@
         "to": "transcribe"
       },
       {
-        "from": "../whisper-transcriber/models",
-        "to": "models",
+        "from": "../whisper-transcriber/models/small",
+        "to": "models/small",
         "filter": [
           "**/*"
         ]

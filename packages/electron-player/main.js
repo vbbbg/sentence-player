@@ -228,6 +228,8 @@ function getLocalModelsDir() {
   return null;
 }
 
+const BUILTIN_MODEL_ID = 'small';
+
 const MODEL_MARKERS = [
   'model.bin',
   'model.safetensors',
@@ -240,7 +242,7 @@ const MODEL_MARKERS = [
 const MODEL_LABELS = {
   tiny: 'Tiny — 极快，精度低',
   base: 'Base',
-  small: 'Small — 推荐',
+  small: 'Small — 内置',
   medium: 'Medium — 慢，精度高',
   'large-v2': 'Large v2',
   'large-v3': 'Large v3 — 最精准',
@@ -252,31 +254,51 @@ function looksLikeModelDir(dirPath) {
   return MODEL_MARKERS.some((name) => fs.existsSync(path.join(dirPath, name)));
 }
 
-/** Scan a processing folder for models/<size>/ (or size/ directly). */
-function scanModelsInDir(rootDir) {
+function collectModelsInBase(base) {
+  if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) return [];
+  return fs
+    .readdirSync(base, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .filter((d) => looksLikeModelDir(path.join(base, d.name)))
+    .map((d) => ({
+      id: d.name,
+      label: MODEL_LABELS[d.name] || d.name,
+      path: path.join(base, d.name),
+      root: base,
+      builtin: false,
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Built-in Small model (packaged or monorepo). Always preferred over user copies. */
+function getBuiltinModels() {
+  const root = getLocalModelsDir();
+  if (!root) return [];
+  const smallPath = path.join(root, BUILTIN_MODEL_ID);
+  if (!looksLikeModelDir(smallPath)) return [];
+  return [{
+    id: BUILTIN_MODEL_ID,
+    label: MODEL_LABELS[BUILTIN_MODEL_ID] || BUILTIN_MODEL_ID,
+    path: smallPath,
+    root,
+    builtin: true,
+  }];
+}
+
+/**
+ * Scan a user folder for model subdirs (or nested models/).
+ * Does not include built-in merge — use catalogModels().
+ */
+function scanUserModelsDir(rootDir) {
   if (!rootDir || !fs.existsSync(rootDir)) {
-    return { dir: rootDir || null, models: [], error: '文件夹不存在' };
+    return { dir: rootDir || null, models: [], error: rootDir ? '文件夹不存在' : null };
   }
 
-  const collect = (base) => {
-    if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) return [];
-    return fs
-      .readdirSync(base, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .filter((d) => looksLikeModelDir(path.join(base, d.name)))
-      .map((d) => ({
-        id: d.name,
-        label: MODEL_LABELS[d.name] || d.name,
-        path: path.join(base, d.name),
-      }))
-      .sort((a, b) => a.id.localeCompare(b.id));
-  };
-
-  let models = collect(rootDir);
+  let models = collectModelsInBase(rootDir);
   let resolvedDir = rootDir;
   if (!models.length) {
     const nested = path.join(rootDir, 'models');
-    models = collect(nested);
+    models = collectModelsInBase(nested);
     if (models.length) resolvedDir = nested;
   }
 
@@ -289,6 +311,62 @@ function scanModelsInDir(rootDir) {
   }
 
   return { dir: resolvedDir, models, error: null };
+}
+
+/**
+ * Catalog = built-in Small (always, if present) ∪ user folder models.
+ * Built-in Small wins on id collision. Invalid/missing user folders are dropped
+ * so the app still works with built-in only (no error spam).
+ */
+function catalogModels(userDir) {
+  const builtin = getBuiltinModels();
+  const byId = new Map();
+
+  if (userDir) {
+    const scanned = scanUserModelsDir(userDir);
+    if (scanned.error && !scanned.models.length) {
+      // Stale or missing extra folder — ignore it; built-in Small is enough.
+      if (builtin.length) {
+        return { dir: null, models: builtin, error: null, userDir: null };
+      }
+      return {
+        dir: null,
+        models: [],
+        error: scanned.error || '未找到可用模型',
+        userDir: null,
+      };
+    }
+    for (const m of scanned.models) {
+      byId.set(m.id, m);
+    }
+    // Built-in Small always wins over a user-provided small.
+    for (const m of builtin) byId.set(m.id, m);
+    const models = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
+    if (!models.length) {
+      return {
+        dir: null,
+        models: [],
+        error: '未找到可用模型',
+        userDir: null,
+      };
+    }
+    return {
+      dir: scanned.dir,
+      models,
+      error: null,
+      userDir: scanned.dir,
+    };
+  }
+
+  if (!builtin.length) {
+    return {
+      dir: null,
+      models: [],
+      error: '未找到内置 Small 模型。开发环境请先下载：pnpm --dir packages/whisper-transcriber download:models:small',
+      userDir: null,
+    };
+  }
+  return { dir: null, models: builtin, error: null, userDir: null };
 }
 
 function resolveDevPython() {
@@ -350,12 +428,12 @@ function startMockTranscribe({ videoPath, model, localModelsDir }) {
   if (transcribeProcess) {
     return { ok: false, error: '已有转录任务正在运行' };
   }
-  if (!localModelsDir) {
-    return { ok: false, error: '请先加载视频处理文件夹（模型目录）' };
-  }
+  // E2E may omit dir; real path still validated for the video.
   if (!videoPath || !fs.existsSync(videoPath)) {
     return { ok: false, error: '视频文件不存在' };
   }
+  void localModelsDir;
+  void model;
 
   let cancelled = false;
   const mockHandle = {
@@ -453,11 +531,16 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
     return { ok: false, error: '已有转录任务正在运行' };
   }
 
-  if (!localModelsDir) {
-    return { ok: false, error: '请先加载视频处理文件夹（模型目录）' };
+  // Prefer job-provided root (per selected model); fall back to built-in models root.
+  const modelsRoot = localModelsDir || getLocalModelsDir();
+  if (!modelsRoot) {
+    return { ok: false, error: '找不到模型目录（内置 Small 未安装）' };
+  }
+  if (!model) {
+    return { ok: false, error: '请选择模型' };
   }
 
-  const resolved = getTranscriberCmd(videoPath, model, localModelsDir);
+  const resolved = getTranscriberCmd(videoPath, model, modelsRoot);
   if (resolved.error) {
     return { ok: false, error: resolved.error };
   }
@@ -591,23 +674,27 @@ ipcMain.handle('dialog:openVideoForProcess', async () => {
 // ─── IPC: Pick / scan local Whisper models folder ────────────────────────────
 ipcMain.handle('dialog:openModelsDir', async (event) => {
   if (isE2E && e2eModelsDir()) {
-    return scanModelsInDir(e2eModelsDir());
+    return catalogModels(e2eModelsDir());
   }
   const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
   if (win && !win.isDestroyed()) {
     win.focus();
   }
   const result = await dialog.showOpenDialog(win || undefined, {
-    title: '选择视频处理文件夹（含模型）',
+    title: '选择额外模型文件夹（将与内置 Small 合并）',
     properties: ['openDirectory'],
-    message: '请选择含 tiny / small 等模型子目录的文件夹',
+    message: '可选：添加 tiny / medium 等模型；内置 Small 始终可用且不可替换',
   });
   if (result.canceled || result.filePaths.length === 0) return null;
-  return scanModelsInDir(result.filePaths[0]);
+  return catalogModels(result.filePaths[0]);
 });
 
 ipcMain.handle('transcribe:scanModelsDir', async (_event, dirPath) => {
-  return scanModelsInDir(dirPath);
+  return catalogModels(dirPath || null);
+});
+
+ipcMain.handle('transcribe:listModels', async (_event, dirPath) => {
+  return catalogModels(dirPath || null);
 });
 
 // ─── IPC: Load video by path — no dialog (used by "Go Play" button) ───────────

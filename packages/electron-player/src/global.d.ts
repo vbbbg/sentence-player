@@ -20,19 +20,27 @@ declare global {
       transcribe: {
         openFile: () => Promise<string | null>;
         openModelsDir: () => Promise<{
-          dir: string;
-          models: { id: string; label: string; path: string }[];
+          dir: string | null;
+          userDir?: string | null;
+          models: { id: string; label: string; path: string; root?: string; builtin?: boolean }[];
           error: string | null;
         } | null>;
-        scanModelsDir: (dirPath: string) => Promise<{
-          dir: string;
-          models: { id: string; label: string; path: string }[];
+        scanModelsDir: (dirPath: string | null) => Promise<{
+          dir: string | null;
+          userDir?: string | null;
+          models: { id: string; label: string; path: string; root?: string; builtin?: boolean }[];
+          error: string | null;
+        }>;
+        listModels: (dirPath: string | null) => Promise<{
+          dir: string | null;
+          userDir?: string | null;
+          models: { id: string; label: string; path: string; root?: string; builtin?: boolean }[];
           error: string | null;
         }>;
         start: (opts: {
           videoPath: string;
           model: string;
-          localModelsDir: string;
+          localModelsDir?: string | null;
         }) => Promise<{ ok: boolean; error?: string }>;
         cancel: () => Promise<void>;
         onProgress: (cb: (data: any) => void) => void;

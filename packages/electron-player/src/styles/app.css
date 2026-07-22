@@ -815,6 +815,13 @@ html, body {
   padding: 0 2px;
 }
 
+.tx-folder-hint {
+  font-size: 10px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  padding: 0 2px;
+}
+
 .tx-icon-btn {
   flex-shrink: 0;
   width: 28px;
