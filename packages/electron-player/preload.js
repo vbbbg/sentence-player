@@ -3,23 +3,27 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
   // ── Player Tab ────────────────────────────────────────────────────────────
 
-  /** Open a video file picker; returns { videoPath, metadata, metaPath } or null */
+  /** Open a video file picker; returns { videoPath, metadata, metaPath, fileUrl } or null */
   openVideo: () => ipcRenderer.invoke('dialog:openVideo'),
 
   /** Open a metadata JSON file picker; returns parsed JSON or null */
   openMeta: () => ipcRenderer.invoke('dialog:openMeta'),
 
-  /** Load a video by absolute path without a dialog; returns { videoPath, metadata } or null */
+  /** Load a video by absolute path without a dialog; returns { videoPath, metadata, fileUrl } or null */
   loadVideoByPath: (videoPath) => ipcRenderer.invoke('file:loadVideo', videoPath),
 
   /** Get app version string */
   getVersion: () => ipcRenderer.invoke('app:version'),
 
   /**
-   * Convert an absolute local path to a media:// URL usable in the renderer.
-   * Example: /Users/foo/bar.mp4 → media:///Users/foo/bar.mp4
+   * Convert an absolute local path to a media:// URL for <video src>.
+   * Format: media://local/?p=<encoded absolute path>
    */
-  toMediaUrl: (absolutePath) => `media://${absolutePath}`,
+  toMediaUrl: (absolutePath) => {
+    const href = new URL('media://local/');
+    href.searchParams.set('p', String(absolutePath || ''));
+    return href.href;
+  },
 
   // ── Process Tab (Transcription) ───────────────────────────────────────────
 

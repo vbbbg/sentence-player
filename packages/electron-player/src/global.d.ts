@@ -3,17 +3,19 @@ export {};
 declare global {
   interface Window {
     electronAPI: {
-      openVideo: () => Promise<{
-        videoPath: string;
-        metadata: any;
-        metaPath?: string;
-      } | null>;
-      openMeta: () => Promise<any | null>;
       loadVideoByPath: (videoPath: string) => Promise<{
         videoPath: string;
         metadata: any;
         metaPath?: string;
+        fileUrl?: string;
       } | null>;
+      openVideo: () => Promise<{
+        videoPath: string;
+        metadata: any;
+        metaPath?: string;
+        fileUrl?: string;
+      } | null>;
+      openMeta: () => Promise<any | null>;
       getVersion: () => Promise<string>;
       toMediaUrl: (absolutePath: string) => string;
       transcribe: {

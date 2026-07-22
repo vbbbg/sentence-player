@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { pathToFileURL } = require('url');
+const { Readable } = require('stream');
 const { spawn } = require('child_process');
 
-// Must be called before app ready (Electron 43+).
+// Privileged custom scheme for local video. Path goes in ?p= so /Users/...
+// is never misparsed as a URL host.
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'media',
@@ -14,12 +15,118 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
       stream: true,
       bypassCSP: true,
+      corsEnabled: true,
     },
   },
 ]);
 
 let mainWindow;
 let transcribeProcess = null;  // Currently running transcription child process
+
+const MIME_BY_EXT = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mkv': 'video/x-matroska',
+  '.mov': 'video/quicktime',
+  '.avi': 'video/x-msvideo',
+  '.flv': 'video/x-flv',
+  '.wmv': 'video/x-ms-wmv',
+};
+
+/** Build a playable media:// URL for an absolute filesystem path. */
+function toPlayableUrl(absolutePath) {
+  const href = new URL('media://local/');
+  href.searchParams.set('p', String(absolutePath || ''));
+  return href.href;
+}
+
+/** Resolve absolute path from media://local/?p=... */
+function playableUrlToPath(requestUrl) {
+  try {
+    const u = new URL(requestUrl);
+    const p = u.searchParams.get('p');
+    if (p) return p;
+  } catch {
+    // fall through
+  }
+  let raw = String(requestUrl || '').replace(/^media:/i, '').replace(/^\/+/, '');
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    // keep raw
+  }
+  if (/^[A-Za-z]:[\\/]/.test(raw)) return path.normalize(raw);
+  return path.normalize(`/${raw}`);
+}
+
+function mimeFor(filePath) {
+  return MIME_BY_EXT[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+}
+
+/** Serve a local file with HTTP Range support (required for video seeking). */
+function serveLocalFile(filePath, request) {
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const mime = mimeFor(filePath);
+  const range = request.headers.get('Range') || request.headers.get('range');
+
+  if (range) {
+    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    let start = m && m[1] !== '' ? parseInt(m[1], 10) : 0;
+    let end = m && m[2] !== '' ? parseInt(m[2], 10) : fileSize - 1;
+    if (Number.isNaN(start) || start < 0) start = 0;
+    if (Number.isNaN(end) || end >= fileSize) end = fileSize - 1;
+    if (start > end) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          'Content-Range': `bytes */${fileSize}`,
+        },
+      });
+    }
+    const chunkSize = end - start + 1;
+    const nodeStream = fs.createReadStream(filePath, { start, end });
+    return new Response(Readable.toWeb(nodeStream), {
+      status: 206,
+      headers: {
+        'Content-Type': mime,
+        'Content-Length': String(chunkSize),
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Accept-Ranges': 'bytes',
+      },
+    });
+  }
+
+  const nodeStream = fs.createReadStream(filePath);
+  return new Response(Readable.toWeb(nodeStream), {
+    status: 200,
+    headers: {
+      'Content-Type': mime,
+      'Content-Length': String(fileSize),
+      'Accept-Ranges': 'bytes',
+    },
+  });
+}
+
+function readVideoPayload(videoPath) {
+  if (!videoPath || !fs.existsSync(videoPath)) return null;
+  const metaPath = `${videoPath}.sentences.json`;
+  let metadata = null;
+  if (fs.existsSync(metaPath)) {
+    try {
+      metadata = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+    } catch (e) {
+      console.error('[main] Failed to parse metadata:', e);
+    }
+  }
+  return {
+    videoPath,
+    metadata,
+    metaPath,
+    fileUrl: toPlayableUrl(videoPath),
+  };
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -34,7 +141,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      webSecurity: false,             // Allow loading local file:// videos
+      webSecurity: false,
     },
   });
 
@@ -47,13 +154,19 @@ function createWindow() {
   }
 }
 
-// ─── Custom protocol: media:// → maps to local files ─────────────────────────
-// This lets the renderer safely request local media via media://absolute/path
 app.whenReady().then(() => {
   protocol.handle('media', (request) => {
-    const raw = request.url.replace(/^media:\/\//, '');
-    const filePath = decodeURIComponent(raw);
-    return net.fetch(pathToFileURL(filePath).href);
+    try {
+      const filePath = playableUrlToPath(request.url);
+      if (!filePath || !fs.existsSync(filePath)) {
+        console.error('[main] media missing:', filePath, 'from', request.url);
+        return new Response('Not Found', { status: 404 });
+      }
+      return serveLocalFile(filePath, request);
+    } catch (err) {
+      console.error('[main] media protocol error:', err);
+      return new Response('Internal Error', { status: 500 });
+    }
   });
 
   createWindow();
@@ -231,7 +344,7 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
 
   fs.mkdirSync(downloadRoot, { recursive: true });
 
-  transcribeProcess = spawn(cmd, args, {
+  const child = spawn(cmd, args, {
     env: {
       ...process.env,
       HF_ENDPOINT: hfEndpoint,
@@ -241,10 +354,25 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
     // onedir PyInstaller binary resolves libs relative to its own folder
     cwd: path.dirname(cmd),
   });
+  transcribeProcess = child;
 
   let stdoutBuffer = '';
+  let finished = false;
 
-  transcribeProcess.stdout.on('data', (data) => {
+  const releaseIfCurrent = () => {
+    if (transcribeProcess === child) transcribeProcess = null;
+  };
+
+  const markFinished = (msg) => {
+    if (finished) return;
+    finished = true;
+    releaseIfCurrent();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('transcribe:progress', msg);
+    }
+  };
+
+  child.stdout.on('data', (data) => {
     stdoutBuffer += data.toString();
     // Split on newlines; keep any incomplete final chunk in the buffer
     const lines = stdoutBuffer.split('\n');
@@ -253,7 +381,11 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
       if (!line.trim()) continue;
       try {
         const msg = JSON.parse(line);
-        if (mainWindow && !mainWindow.isDestroyed()) {
+        // Release the lock as soon as we get a terminal event so the queue
+        // can start the next job without waiting for process exit.
+        if (msg?.type === 'done' || msg?.type === 'error') {
+          markFinished(msg);
+        } else if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('transcribe:progress', msg);
         }
       } catch (_) {
@@ -262,12 +394,12 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
     }
   });
 
-  transcribeProcess.stderr.on('data', (data) => {
+  child.stderr.on('data', (data) => {
     // Model loading, HuggingFace warnings, etc. — just log, don't forward to UI
     console.error('[transcriber]', data.toString().trimEnd());
   });
 
-  transcribeProcess.on('error', (err) => {
+  child.on('error', (err) => {
     console.error('[main] Transcriber process error:', err);
     let message = err.message;
     if (err.code === 'ENOENT') {
@@ -275,29 +407,23 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
         ? '无法启动转录组件，安装包可能不完整，请重新安装。'
         : `无法启动转录进程: ${cmd}`;
     }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('transcribe:progress', {
-        type: 'error',
-        message,
-      });
-    }
-    transcribeProcess = null;
+    markFinished({ type: 'error', message });
   });
 
-  transcribeProcess.on('close', (code, signal) => {
-    transcribeProcess = null;
+  child.on('close', (code, signal) => {
+    releaseIfCurrent();
+    if (finished) return;
     if (signal) {
       // Killed intentionally (user cancelled) — not an error
       console.log(`[main] Transcriber cancelled (signal: ${signal})`);
+      markFinished({ type: 'error', message: '转录已取消' });
       return;
     }
     if (code !== 0) {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('transcribe:progress', {
-          type: 'error',
-          message: `转录进程异常退出 (code ${code})`,
-        });
-      }
+      markFinished({
+        type: 'error',
+        message: `转录进程异常退出 (code ${code})`,
+      });
     }
   });
 
@@ -350,20 +476,8 @@ ipcMain.handle('transcribe:scanModelsDir', async (_event, dirPath) => {
 });
 
 // ─── IPC: Load video by path — no dialog (used by "Go Play" button) ───────────
-ipcMain.handle('file:loadVideo', async (event, videoPath) => {
-  if (!fs.existsSync(videoPath)) return null;
-
-  const metaPath = videoPath + '.sentences.json';
-  let metadata = null;
-  if (fs.existsSync(metaPath)) {
-    try {
-      const raw = fs.readFileSync(metaPath, 'utf-8');
-      metadata = JSON.parse(raw);
-    } catch (e) {
-      console.error('[main] Failed to parse metadata:', e);
-    }
-  }
-  return { videoPath, metadata, metaPath };
+ipcMain.handle('file:loadVideo', async (_event, videoPath) => {
+  return readVideoPayload(videoPath);
 });
 
 // ─── IPC: Open video file dialog (Player tab) ────────────────────────────────
@@ -381,21 +495,7 @@ ipcMain.handle('dialog:openVideo', async () => {
   });
 
   if (result.canceled || result.filePaths.length === 0) return null;
-
-  const videoPath = result.filePaths[0];
-  const metaPath = videoPath + '.sentences.json';
-
-  let metadata = null;
-  if (fs.existsSync(metaPath)) {
-    try {
-      const raw = fs.readFileSync(metaPath, 'utf-8');
-      metadata = JSON.parse(raw);
-    } catch (e) {
-      console.error('[main] Failed to parse metadata:', e);
-    }
-  }
-
-  return { videoPath, metadata, metaPath };
+  return readVideoPayload(result.filePaths[0]);
 });
 
 // ─── IPC: Open metadata file dialog (manual selection) ───────────────────────

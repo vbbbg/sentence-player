@@ -1,6 +1,33 @@
 import { basename } from '../../lib/format';
 import { getElectronAPI } from '../../lib/electron';
 
+function jobSubtitle(job) {
+  if (job.status === 'running') {
+    const bits = [job.model, job.elapsed];
+    if (job.preview) bits.push(job.preview);
+    return bits.filter(Boolean).join(' · ');
+  }
+  if (job.status === 'queued') return `${job.model} · 等待中`;
+  if (job.status === 'done') {
+    return [job.model, job.resultMeta].filter(Boolean).join(' · ');
+  }
+  if (job.status === 'error' || job.status === 'cancelled') {
+    return [job.model, job.preview || job.statusText].filter(Boolean).join(' · ');
+  }
+  return job.model;
+}
+
+function statusText(job) {
+  if (job.status === 'running') return `${Math.round(job.percent)}%`;
+  if (job.status === 'queued') return '排队';
+  if (job.status === 'done') return '完成';
+  if (job.status === 'error') return '失败';
+  if (job.status === 'cancelled') {
+    return job.statusText === '已中断' ? '已中断' : '已取消';
+  }
+  return job.status;
+}
+
 export default function TranscribeDrawer({ transcribe }) {
   const {
     open,
@@ -15,18 +42,11 @@ export default function TranscribeDrawer({ transcribe }) {
     clearModelsDir,
     model,
     setModel,
-    isTranscribing,
-    progressVisible,
-    resultVisible,
-    status,
-    percent,
-    preview,
-    previewError,
-    elapsed,
-    resultMeta,
-    resultPath,
-    start,
-    cancel,
+    jobs,
+    canStart,
+    enqueue,
+    cancelJob,
+    dismissJob,
     goPlay,
   } = transcribe;
 
@@ -35,8 +55,6 @@ export default function TranscribeDrawer({ transcribe }) {
     const path = await getElectronAPI().transcribe.openFile();
     if (path) setFile(path);
   };
-
-  const canStart = Boolean(filePath && modelsDir && model && !isTranscribing);
 
   return (
     <div
@@ -48,150 +66,146 @@ export default function TranscribeDrawer({ transcribe }) {
     >
       <div className="drawer-card">
         <div className="drawer-header">
-          <span className="drawer-title">⚙ 转录视频</span>
+          <span className="drawer-title">转录视频</span>
           <button className="drawer-close" title="收起" onClick={hide}>✕</button>
         </div>
 
         <div className="process-container">
-          <div
-            id="drop-zone"
-            className={`drop-zone${filePath ? ' has-file' : ''}`}
-            onClick={onDropZoneClick}
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.currentTarget.classList.add('drag-over');
-            }}
-            onDragLeave={(e) => e.currentTarget.classList.remove('drag-over')}
-            onDrop={(e) => {
-              e.preventDefault();
-              e.currentTarget.classList.remove('drag-over');
-              const file = e.dataTransfer.files?.[0];
-              if (file?.path) setFile(file.path);
-            }}
-          >
-            <div className="drop-icon">🎬</div>
-            <div className="drop-text">
-              <span className="drop-title">拖入视频文件</span>
-              <span className="drop-hint">支持 mp4/mkv/mov 等格式</span>
-            </div>
-            {filePath && (
-              <div id="file-badge" className="file-badge">
-                <span id="file-name">{basename(filePath)}</span>
-                <span
-                  className="file-clear"
-                  title="清除"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    clearFile();
-                  }}
-                >
-                  ✕
-                </span>
-              </div>
-            )}
-          </div>
+          <section className="tx-form">
+            <button
+              type="button"
+              id="drop-zone"
+              className={`drop-zone${filePath ? ' has-file' : ''}`}
+              onClick={onDropZoneClick}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.currentTarget.classList.add('drag-over');
+              }}
+              onDragLeave={(e) => e.currentTarget.classList.remove('drag-over')}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.currentTarget.classList.remove('drag-over');
+                const file = e.dataTransfer.files?.[0];
+                if (file?.path) setFile(file.path);
+              }}
+            >
+              {filePath ? (
+                <>
+                  <span className="drop-title truncate" title={filePath}>{basename(filePath)}</span>
+                  <span
+                    className="file-clear"
+                    title="清除"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearFile();
+                    }}
+                  >
+                    ✕
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="drop-title">选择或拖入视频</span>
+                  <span className="drop-hint">mp4 / mkv / mov</span>
+                </>
+              )}
+            </button>
 
-          <div className="settings-column">
-            <div className="setting-group">
-              <label>视频处理文件夹</label>
-              <div className="models-dir-row">
-                <button
-                  type="button"
-                  className="btn-secondary models-dir-btn"
-                  onClick={openModelsDir}
-                  disabled={isTranscribing}
-                >
-                  {modelsDir ? '重新选择文件夹' : '加载模型文件夹'}
+            <div className="tx-field">
+              <div className="tx-field-label">模型目录</div>
+              <div className="tx-folder-row">
+                <button type="button" className="tx-folder-btn truncate" onClick={openModelsDir} title={modelsDir || ''}>
+                  {modelsDir ? basename(modelsDir) : '选择文件夹…'}
                 </button>
                 {modelsDir && (
-                  <button
-                    type="button"
-                    className="btn-text models-dir-clear"
-                    title="清除"
-                    onClick={clearModelsDir}
-                    disabled={isTranscribing}
-                  >
-                    清除
-                  </button>
+                  <button type="button" className="tx-icon-btn" title="清除" onClick={clearModelsDir}>✕</button>
                 )}
               </div>
-              {modelsDir ? (
-                <div className="models-dir-path" title={modelsDir}>{modelsDir}</div>
-              ) : (
-                <div className="models-dir-hint">
-                  选择含 <code>tiny</code> / <code>small</code> 等模型子目录的文件夹
-                </div>
-              )}
+              {modelsDir && <div className="tx-folder-path" title={modelsDir}>{modelsDir}</div>}
               {modelsError && <div className="models-dir-error">{modelsError}</div>}
             </div>
 
-            <div className="setting-group">
-              <label htmlFor="model-select">Whisper 模型</label>
+            <div className="tx-run-row">
               <select
                 id="model-select"
+                className="tx-model-select"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                disabled={!availableModels.length || isTranscribing}
+                disabled={!availableModels.length}
+                aria-label="Whisper 模型"
               >
                 {!availableModels.length ? (
-                  <option value="">先加载模型文件夹</option>
+                  <option value="">选择模型</option>
                 ) : (
                   availableModels.map((m) => (
                     <option key={m.id} value={m.id}>{m.label}</option>
                   ))
                 )}
               </select>
+              <button
+                id="btn-start-transcribe"
+                type="button"
+                className="btn-primary tx-start-btn"
+                disabled={!canStart}
+                onClick={enqueue}
+              >
+                开始
+              </button>
             </div>
+          </section>
 
-            <div className="action-column">
-              {!isTranscribing ? (
-                <button
-                  id="btn-start-transcribe"
-                  className="btn-primary btn-block"
-                  disabled={!canStart}
-                  onClick={start}
-                >
-                  开始转录
-                </button>
-              ) : (
-                <button id="btn-cancel-transcribe" className="btn-secondary btn-block" onClick={cancel}>
-                  取消
-                </button>
-              )}
-            </div>
-          </div>
+          {jobs.length > 0 && (
+            <section className="task-panel">
+              <header className="task-panel-head">
+                <span>任务</span>
+                <span className="task-panel-count">{jobs.length}</span>
+              </header>
+              <ul className="task-panel-list">
+                {jobs.map((job) => (
+                  <li key={job.id} className={`task-item status-${job.status}`}>
+                    {(job.status === 'running' || job.status === 'queued') && (
+                      <div
+                        className="task-item-bar"
+                        style={{ width: `${job.status === 'queued' ? 0 : Math.max(job.percent, 1)}%` }}
+                      />
+                    )}
 
-          {progressVisible && (
-            <div id="progress-section" className="progress-card">
-              <div className="progress-header">
-                <span className="progress-status">{status}</span>
-                <span className="elapsed-badge">{elapsed}</span>
-              </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${percent}%` }} />
-              </div>
-              <div className="progress-footer">
-                <span className="progress-pct">{Math.round(percent)}%</span>
-                <span
-                  className="segment-preview"
-                  style={previewError ? { color: 'var(--error-color)' } : undefined}
-                >
-                  {preview}
-                </span>
-              </div>
-            </div>
-          )}
+                    <div className="task-item-body">
+                      <div className="task-item-line">
+                        <span className="task-item-name truncate" title={job.videoPath}>{job.name}</span>
+                        <span className={`task-item-status status-${job.status}`}>
+                          {statusText(job)}
+                        </span>
+                      </div>
+                      <div
+                        className={`task-item-sub truncate${job.status === 'error' ? ' is-error' : ''}`}
+                        title={jobSubtitle(job)}
+                      >
+                        {jobSubtitle(job)}
+                      </div>
+                    </div>
 
-          {resultVisible && (
-            <div id="result-section" className="result-card">
-              <div className="result-icon">✅</div>
-              <div className="result-body">
-                <div className="result-title">转录完成</div>
-                <div className="result-meta">{resultMeta}</div>
-                <div className="result-path" title={resultPath}>{resultPath}</div>
-              </div>
-              <button className="btn-accent btn-block" onClick={goPlay}>去播放 →</button>
-            </div>
+                    <div className="task-item-aside">
+                      {job.status === 'done' && (
+                        <button type="button" className="task-link" onClick={() => goPlay(job.videoPath)}>
+                          播放
+                        </button>
+                      )}
+                      {(job.status === 'running' || job.status === 'queued') && (
+                        <button type="button" className="task-link muted" onClick={() => cancelJob(job.id)}>
+                          取消
+                        </button>
+                      )}
+                      {(job.status === 'done' || job.status === 'error' || job.status === 'cancelled') && (
+                        <button type="button" className="task-link muted" onClick={() => dismissJob(job.id)}>
+                          清除
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
         </div>
       </div>

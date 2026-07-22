@@ -3,6 +3,51 @@ import { getElectronAPI } from '../lib/electron';
 import { basename } from '../lib/format';
 
 const MODELS_DIR_KEY = 'sp.modelsDir';
+const JOBS_KEY = 'sp.transcribeJobs';
+const JOBS_LIMIT = 50;
+
+function uid() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function formatElapsed(ms) {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function loadPersistedJobs() {
+  try {
+    const raw = localStorage.getItem(JOBS_KEY);
+    if (!raw) return [];
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data)) return [];
+    return data.slice(0, JOBS_LIMIT).map((job) => {
+      if (job.status === 'running' || job.status === 'queued') {
+        return {
+          ...job,
+          status: 'cancelled',
+          statusText: '已中断',
+          preview: '应用重启，未完成的任务已中断',
+          previewError: false,
+          percent: job.percent || 0,
+        };
+      }
+      return job;
+    });
+  } catch {
+    return [];
+  }
+}
+
+function persistJobs(jobs) {
+  try {
+    localStorage.setItem(JOBS_KEY, JSON.stringify(jobs.slice(0, JOBS_LIMIT)));
+  } catch {
+    // ignore quota / private mode
+  }
+}
 
 export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary } = {}) {
   const [open, setOpen] = useState(false);
@@ -11,19 +56,42 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
   const [availableModels, setAvailableModels] = useState([]);
   const [modelsError, setModelsError] = useState(null);
   const [model, setModel] = useState('');
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const [progressVisible, setProgressVisible] = useState(false);
-  const [resultVisible, setResultVisible] = useState(false);
-  const [status, setStatus] = useState('转录中…');
-  const [percent, setPercent] = useState(0);
-  const [preview, setPreview] = useState('初始化中…');
-  const [previewError, setPreviewError] = useState(false);
-  const [elapsed, setElapsed] = useState('0:00');
-  const [resultMeta, setResultMeta] = useState('');
-  const [resultPath, setResultPath] = useState('');
-  const [resultVideoPath, setResultVideoPath] = useState(null);
+  const [jobs, setJobs] = useState(() => loadPersistedJobs());
+
+  const jobsRef = useRef(jobs);
+  const runningIdRef = useRef(null);
   const timerRef = useRef(null);
-  const startRef = useRef(null);
+  const startedAtRef = useRef(null);
+  const pumpingRef = useRef(false);
+
+  const syncJobs = useCallback((updater) => {
+    const prev = jobsRef.current;
+    const next = typeof updater === 'function' ? updater(prev) : updater;
+    const capped = next.slice(0, JOBS_LIMIT);
+    jobsRef.current = capped;
+    setJobs(capped);
+    persistJobs(capped);
+  }, []);
+
+  const patchJob = useCallback((id, patch) => {
+    syncJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)));
+  }, [syncJobs]);
+
+  const stopTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const startTimer = useCallback((jobId) => {
+    startedAtRef.current = Date.now();
+    stopTimer();
+    timerRef.current = setInterval(() => {
+      if (runningIdRef.current !== jobId) return;
+      patchJob(jobId, { elapsed: formatElapsed(Date.now() - startedAtRef.current) });
+    }, 1000);
+  }, [patchJob, stopTimer]);
 
   const applyModelsScan = useCallback((result) => {
     if (!result) return;
@@ -77,24 +145,6 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
     if (modelsDir) refreshModelsDir(modelsDir);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- restore once on mount
 
-  const stopTimer = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  const startTimer = useCallback(() => {
-    startRef.current = Date.now();
-    stopTimer();
-    timerRef.current = setInterval(() => {
-      const secs = Math.floor((Date.now() - startRef.current) / 1000);
-      const m = Math.floor(secs / 60);
-      const s = secs % 60;
-      setElapsed(`${m}:${String(s).padStart(2, '0')}`);
-    }, 1000);
-  }, [stopTimer]);
-
   const show = useCallback(() => {
     hideLibrary?.();
     onOpenChange?.(true);
@@ -122,129 +172,199 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
   const setFile = useCallback((path) => {
     if (!path) return;
     setFilePath(path);
-    setProgressVisible(false);
-    setResultVisible(false);
-    setPercent(0);
-    setPreview('初始化中…');
-    setPreviewError(false);
   }, []);
 
   const clearFile = useCallback(() => {
     setFilePath(null);
-    setProgressVisible(false);
-    setResultVisible(false);
   }, []);
 
-  const handleProgress = useCallback((msg) => {
-    switch (msg.type) {
-      case 'start':
-        setStatus('准备中…');
-        setPreview('正在启动转录引擎…');
-        setPreviewError(false);
-        break;
-      case 'status':
-        setStatus('加载模型中…');
-        if (msg.message) setPreview(msg.message);
-        break;
-      case 'segment':
-        setStatus('转录中…');
-        setPercent(msg.percent || 0);
-        if (msg.segment?.text) setPreview(msg.segment.text);
-        break;
-      case 'done': {
-        stopTimer();
-        setIsTranscribing(false);
-        getElectronAPI().transcribe.offProgress();
-        setPercent(100);
-        setStatus('完成');
-        setProgressVisible(true);
-        setResultVisible(true);
-        const segCount = msg.total_segments ?? '?';
-        const lang = msg.language ? ` · ${msg.language}` : '';
-        let elapsedText = '';
-        if (msg.elapsed != null) {
-          const m = Math.floor(msg.elapsed / 60);
-          const s = Math.round(msg.elapsed % 60);
-          elapsedText = ` · 用时 ${m > 0 ? `${m}m ` : ''}${s}s`;
-        }
-        setResultMeta(`${segCount} 个句子${lang}${elapsedText}`);
-        setResultPath(msg.output_path ? basename(msg.output_path) : '');
-        setResultVideoPath(filePath);
-        if (filePath) {
+  const runNext = useCallback(async () => {
+    if (pumpingRef.current || runningIdRef.current) return;
+    const next = jobsRef.current.find((j) => j.status === 'queued');
+    if (!next) return;
+
+    pumpingRef.current = true;
+    runningIdRef.current = next.id;
+    patchJob(next.id, {
+      status: 'running',
+      statusText: '加载模型中…',
+      percent: 0,
+      preview: '正在初始化…',
+      previewError: false,
+      elapsed: '0:00',
+    });
+    startTimer(next.id);
+
+    const onProgress = (msg) => {
+      if (runningIdRef.current !== next.id) return;
+      switch (msg.type) {
+        case 'start':
+          patchJob(next.id, {
+            statusText: '准备中…',
+            preview: '正在启动转录引擎…',
+            previewError: false,
+          });
+          break;
+        case 'status':
+          patchJob(next.id, {
+            statusText: '加载模型中…',
+            preview: msg.message || '加载模型中…',
+          });
+          break;
+        case 'segment':
+          patchJob(next.id, {
+            statusText: '转录中…',
+            percent: msg.percent || 0,
+            preview: msg.segment?.text || '',
+            previewError: false,
+          });
+          break;
+        case 'done': {
+          stopTimer();
+          getElectronAPI().transcribe.offProgress();
+          const segCount = msg.total_segments ?? '?';
+          const lang = msg.language ? ` · ${msg.language}` : '';
+          let elapsedText = '';
+          if (msg.elapsed != null) {
+            const m = Math.floor(msg.elapsed / 60);
+            const s = Math.round(msg.elapsed % 60);
+            elapsedText = ` · 用时 ${m > 0 ? `${m}m ` : ''}${s}s`;
+          }
+          patchJob(next.id, {
+            status: 'done',
+            statusText: '完成',
+            percent: 100,
+            preview: '',
+            previewError: false,
+            resultMeta: `${segCount} 个句子${lang}${elapsedText}`,
+            resultPath: msg.output_path ? basename(msg.output_path) : '',
+          });
           onHistory?.({
-            videoPath: filePath,
+            videoPath: next.videoPath,
             outputPath: msg.output_path || null,
             language: msg.language || '',
             segments: msg.total_segments ?? null,
-            model,
+            model: next.model,
             elapsed: msg.elapsed ?? null,
           });
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            const n = new Notification('转录完成', {
+              body: `视频《${next.name}》已转录完成。`,
+            });
+            n.onclick = () => show();
+          }
+          runningIdRef.current = null;
+          pumpingRef.current = false;
+          // Let main release the child lock before starting the next job.
+          window.setTimeout(() => runNext(), 80);
+          break;
         }
-        if (!open && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          const n = new Notification('转录完成', {
-            body: `视频《${basename(filePath)}》已转录完成。点击播放。`,
+        case 'error':
+          stopTimer();
+          getElectronAPI().transcribe.offProgress();
+          patchJob(next.id, {
+            status: 'error',
+            statusText: '出错了',
+            preview: msg.message || '未知错误',
+            previewError: true,
           });
-          n.onclick = () => show();
-        }
-        break;
+          runningIdRef.current = null;
+          pumpingRef.current = false;
+          window.setTimeout(() => runNext(), 80);
+          break;
+        default:
+          break;
       }
-      case 'error':
-        stopTimer();
-        setIsTranscribing(false);
-        getElectronAPI().transcribe.offProgress();
-        setStatus('出错了');
-        setPreview(`错误：${msg.message}`);
-        setPreviewError(true);
-        break;
-      default:
-        break;
-    }
-  }, [filePath, model, onHistory, open, show, stopTimer]);
+    };
 
-  const start = useCallback(async () => {
-    if (!filePath || !modelsDir || !model || isTranscribing) return;
-    setIsTranscribing(true);
-    setProgressVisible(true);
-    setResultVisible(false);
-    setStatus('加载模型中…');
-    setPercent(0);
-    setPreview('正在初始化…');
-    setPreviewError(false);
-    setElapsed('0:00');
-    startTimer();
     getElectronAPI().transcribe.offProgress();
-    getElectronAPI().transcribe.onProgress(handleProgress);
+    getElectronAPI().transcribe.onProgress(onProgress);
+
     const result = await getElectronAPI().transcribe.start({
-      videoPath: filePath,
-      model,
-      localModelsDir: modelsDir,
+      videoPath: next.videoPath,
+      model: next.model,
+      localModelsDir: next.modelsDir,
     });
+
     if (!result.ok) {
       stopTimer();
-      setIsTranscribing(false);
       getElectronAPI().transcribe.offProgress();
-      setStatus('出错了');
-      setPreview(`错误：${result.error || '无法启动转录进程'}`);
-      setPreviewError(true);
+      patchJob(next.id, {
+        status: 'error',
+        statusText: '出错了',
+        preview: result.error || '无法启动转录进程',
+        previewError: true,
+      });
+      runningIdRef.current = null;
+      pumpingRef.current = false;
+      runNext();
+      return;
     }
-  }, [filePath, handleProgress, isTranscribing, model, modelsDir, startTimer, stopTimer]);
 
-  const cancel = useCallback(async () => {
-    if (!isTranscribing) return;
-    await getElectronAPI().transcribe.cancel();
-    stopTimer();
-    setIsTranscribing(false);
-    getElectronAPI().transcribe.offProgress();
-    setStatus('已取消');
-    setPreview('转录已取消');
-    setPreviewError(false);
-  }, [isTranscribing, stopTimer]);
+    pumpingRef.current = false;
+  }, [onHistory, patchJob, show, startTimer, stopTimer]);
 
-  const goPlay = useCallback(async () => {
-    if (!resultVideoPath) return;
+  const enqueue = useCallback(() => {
+    if (!filePath || !modelsDir || !model) return;
+    const job = {
+      id: uid(),
+      videoPath: filePath,
+      name: basename(filePath),
+      model,
+      modelsDir,
+      status: 'queued',
+      statusText: '排队中…',
+      percent: 0,
+      preview: '',
+      previewError: false,
+      elapsed: '0:00',
+      resultMeta: '',
+      resultPath: '',
+    };
+    syncJobs((prev) => [job, ...prev]);
+    setFilePath(null);
+    // kick queue on next tick so jobsRef is updated
+    queueMicrotask(() => runNext());
+  }, [filePath, model, modelsDir, runNext, syncJobs]);
+
+  const cancelJob = useCallback(async (jobId) => {
+    const job = jobsRef.current.find((j) => j.id === jobId);
+    if (!job) return;
+
+    if (job.status === 'queued') {
+      patchJob(jobId, { status: 'cancelled', statusText: '已取消', preview: '已从队列移除' });
+      return;
+    }
+
+    if (job.status === 'running' && runningIdRef.current === jobId) {
+      await getElectronAPI().transcribe.cancel();
+      stopTimer();
+      getElectronAPI().transcribe.offProgress();
+      patchJob(jobId, {
+        status: 'cancelled',
+        statusText: '已取消',
+        preview: '转录已取消',
+        previewError: false,
+      });
+      runningIdRef.current = null;
+      pumpingRef.current = false;
+      runNext();
+    }
+  }, [patchJob, runNext, stopTimer]);
+
+  const dismissJob = useCallback((jobId) => {
+    const job = jobsRef.current.find((j) => j.id === jobId);
+    if (job?.status === 'running') return;
+    syncJobs((prev) => prev.filter((j) => j.id !== jobId));
+  }, [syncJobs]);
+
+  const goPlay = useCallback(async (videoPath) => {
+    if (!videoPath) return;
     hide();
-    await onGoPlay?.(resultVideoPath);
-  }, [hide, onGoPlay, resultVideoPath]);
+    // Let the drawer close paint before swapping the video source.
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+    await onGoPlay?.(videoPath);
+  }, [hide, onGoPlay]);
 
   useEffect(() => {
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -266,6 +386,9 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
 
   useEffect(() => () => stopTimer(), [stopTimer]);
 
+  const isTranscribing = jobs.some((j) => j.status === 'running' || j.status === 'queued');
+  const canStart = Boolean(filePath && modelsDir && model);
+
   return {
     open,
     show,
@@ -281,18 +404,12 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
     clearModelsDir,
     model,
     setModel,
+    jobs,
     isTranscribing,
-    progressVisible,
-    resultVisible,
-    status,
-    percent,
-    preview,
-    previewError,
-    elapsed,
-    resultMeta,
-    resultPath,
-    start,
-    cancel,
+    canStart,
+    enqueue,
+    cancelJob,
+    dismissJob,
     goPlay,
   };
 }

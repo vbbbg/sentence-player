@@ -42,11 +42,22 @@ export function usePlayer() {
 
   const applyVideoResult = useCallback((result) => {
     if (!result || !videoRef.current) return;
-    const { videoPath, metadata, metaPath } = result;
+    const { videoPath, metadata, metaPath, fileUrl } = result;
     const api = getElectronAPI();
+    const url = fileUrl || api.toMediaUrl(videoPath);
     setCurrentVideoPath(videoPath);
-    videoRef.current.src = api.toMediaUrl(videoPath);
+    setHasVideo(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setIsPlaying(false);
+    videoRef.current.pause();
+    videoRef.current.src = url;
     videoRef.current.load();
+    // Autoplay after load so "播放" after transcription actually starts
+    const playWhenReady = () => {
+      videoRef.current?.play?.().catch(() => {});
+    };
+    videoRef.current.addEventListener('loadeddata', playWhenReady, { once: true });
     libraryStore.upsertPlaylistItem({
       videoPath,
       hasMeta: !!metadata,
@@ -75,7 +86,22 @@ export function usePlayer() {
     const video = videoRef.current;
     if (!video || !segments.length) return;
     const next = Math.max(0, Math.min(segments.length - 1, idx));
-    video.currentTime = segments[next].start + SEEK_EXTRA;
+    const target = Number(segments[next].start) + SEEK_EXTRA;
+    if (!Number.isFinite(target)) return;
+
+    const apply = () => {
+      // Some custom protocols ignore the first seek; retry once on seeked/timeupdate.
+      video.currentTime = target;
+      window.setTimeout(() => {
+        if (Math.abs((video.currentTime || 0) - target) > 0.35) {
+          video.currentTime = target;
+        }
+      }, 50);
+    };
+
+    if (video.readyState >= 1) apply();
+    else video.addEventListener('loadedmetadata', apply, { once: true });
+
     setCurrentSegIdx(next);
     if (flash) {
       setThumbJump(true);
@@ -87,27 +113,39 @@ export function usePlayer() {
     const video = videoRef.current;
     if (!video) return;
     if (!segments.length) {
-      video.currentTime = Math.max(0, video.currentTime - 5);
+      video.currentTime = Math.max(0, (video.currentTime || 0) - 5);
       return;
     }
-    const idx = findSegmentAt(segments, video.currentTime);
-    if (idx < 0) return;
+    let idx = currentSegIdx;
+    if (idx < 0) idx = findSegmentAt(segments, video.currentTime || 0);
+    // Before the first sentence — go to sentence 1
+    if (idx < 0) {
+      jumpToSegment(0);
+      return;
+    }
     const seg = segments[idx];
-    if (video.currentTime > seg.start + PREV_THRESHOLD) jumpToSegment(idx);
-    else jumpToSegment(idx - 1);
-  }, [jumpToSegment, segments]);
+    if ((video.currentTime || 0) > seg.start + PREV_THRESHOLD) jumpToSegment(idx);
+    else jumpToSegment(Math.max(0, idx - 1));
+  }, [currentSegIdx, jumpToSegment, segments]);
 
   const nextSentence = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
     if (!segments.length) {
-      video.currentTime = Math.min(video.duration || 0, video.currentTime + 5);
+      const dur = Number.isFinite(video.duration) ? video.duration : (video.currentTime || 0) + 5;
+      video.currentTime = Math.min(dur, (video.currentTime || 0) + 5);
       return;
     }
-    const idx = findSegmentAt(segments, video.currentTime);
-    if (idx < 0) return;
+    let idx = currentSegIdx;
+    if (idx < 0) idx = findSegmentAt(segments, video.currentTime || 0);
+    // Before the first sentence — jump to it (this was a no-op before)
+    if (idx < 0) {
+      jumpToSegment(0);
+      return;
+    }
+    if (idx >= segments.length - 1) return;
     jumpToSegment(idx + 1);
-  }, [jumpToSegment, segments]);
+  }, [currentSegIdx, jumpToSegment, segments]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -177,18 +215,29 @@ export function usePlayer() {
       setDuration(video.duration || 0);
       setCurrentTime(video.currentTime || 0);
     };
+    const onError = () => {
+      const err = video.error;
+      console.error('[player] video load error', {
+        code: err?.code,
+        message: err?.message,
+        src: video.currentSrc || video.src,
+      });
+      setHasVideo(false);
+    };
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
     const onEnded = () => setIsPlaying(false);
 
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('loadedmetadata', onLoaded);
+    video.addEventListener('error', onError);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('ended', onEnded);
     return () => {
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('loadedmetadata', onLoaded);
+      video.removeEventListener('error', onError);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('ended', onEnded);
