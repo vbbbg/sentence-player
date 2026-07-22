@@ -68,8 +68,8 @@ test('transcribes a video (mocked Whisper) and writes sentences sidecar', async 
       return v && v.readyState >= 2 && Number.isFinite(v.duration) && v.duration > 0;
     }, null, { timeout: 20_000 });
 
-    await expect(page.locator('#sentences-count')).toHaveText(String(meta.segments.length));
     await expect(page.locator('.sentence-item')).toHaveCount(meta.segments.length);
+    await expect(page.locator('#meta-badge')).toHaveText(`${meta.segments.length} 句`);
   } finally {
     await session.close();
     fs.rmSync(workDir, { recursive: true, force: true });
@@ -93,8 +93,9 @@ test('jumps to next/previous sentence', async () => {
       }
     });
 
-    await expect(page.locator('#sentences-count')).toHaveText('3');
+    await expect(page.locator('.sentence-item')).toHaveCount(3);
     await expect(page.locator('#meta-badge')).toHaveClass(/loaded/);
+    await expect(page.locator('#meta-badge')).toHaveText('3 句');
 
     // Before first segment → next jumps to sentence 0.
     await page.click('[data-tip="下一句 (→)"]');

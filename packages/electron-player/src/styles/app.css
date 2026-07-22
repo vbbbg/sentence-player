@@ -533,6 +533,9 @@ html, body {
   line-height: 1.45;
   white-space: normal;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 /* ── Library popover (bottom button) ──────────────────────────────────────── */
