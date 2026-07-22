@@ -337,6 +337,9 @@ function readVideoPayload(videoPath, opts = {}) {
 }
 
 function createWindow() {
+  // Window chrome icon (Linux/Windows). macOS dock icon comes from the .app bundle.
+  const appIconPath = path.join(__dirname, 'build', 'icon.png');
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -345,6 +348,7 @@ function createWindow() {
     backgroundColor: '#0d0d0f',
     titleBarStyle: 'hiddenInset',    // macOS: traffic lights inside window
     vibrancy: 'under-window',
+    icon: fs.existsSync(appIconPath) ? appIconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

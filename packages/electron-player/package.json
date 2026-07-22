@@ -45,12 +45,15 @@
     "appId": "com.sentenceplayer.app",
     "productName": "Sentence Player",
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
+    "icon": "build/icon.png",
     "files": [
       "main.js",
       "preload.js",
       "renderer-dist/**/*",
+      "build/icon.png",
       "package.json"
     ],
     "extraResources": [
@@ -67,6 +70,7 @@
       }
     ],
     "mac": {
+      "icon": "build/icon.icns",
       "category": "public.app-category.entertainment",
       "target": [
         "dmg",
@@ -74,11 +78,13 @@
       ]
     },
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "nsis"
       ]
     },
     "linux": {
+      "icon": "build/icon.png",
       "target": [
         "AppImage"
       ],
