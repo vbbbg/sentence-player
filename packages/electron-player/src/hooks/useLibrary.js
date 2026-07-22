@@ -3,13 +3,10 @@ import * as libraryStore from '../lib/libraryStore';
 
 export function useLibrary({ currentVideoPath, loadVideoFromPath, onOpenChange } = {}) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState('playlist');
   const [playlist, setPlaylist] = useState(() => libraryStore.getPlaylist());
-  const [history, setHistory] = useState(() => libraryStore.getHistory());
 
   const refresh = useCallback(() => {
     setPlaylist(libraryStore.getPlaylist());
-    setHistory(libraryStore.getHistory());
   }, []);
 
   const show = useCallback(() => {
@@ -45,14 +42,9 @@ export function useLibrary({ currentVideoPath, loadVideoFromPath, onOpenChange }
     setPlaylist(libraryStore.removePlaylistItem(id));
   }, []);
 
-  const removeHistoryItem = useCallback((id) => {
-    setHistory(libraryStore.removeHistoryItem(id));
-  }, []);
-
-  const recordHistory = useCallback((payload) => {
-    const { playlist: pl, history: hi } = libraryStore.addHistory(payload);
-    setPlaylist(pl);
-    setHistory(hi);
+  /** After transcription: mark playlist item as having captions (no separate history). */
+  const markTranscribed = useCallback((payload) => {
+    setPlaylist(libraryStore.markTranscribed(payload));
   }, []);
 
   useEffect(() => {
@@ -70,10 +62,7 @@ export function useLibrary({ currentVideoPath, loadVideoFromPath, onOpenChange }
 
   return {
     open,
-    tab,
-    setTab,
     playlist,
-    history,
     currentVideoPath,
     show,
     hide,
@@ -81,7 +70,6 @@ export function useLibrary({ currentVideoPath, loadVideoFromPath, onOpenChange }
     refresh,
     playItem,
     removePlaylistItem,
-    removeHistoryItem,
-    recordHistory,
+    markTranscribed,
   };
 }

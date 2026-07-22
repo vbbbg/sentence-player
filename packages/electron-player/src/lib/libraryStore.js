@@ -1,7 +1,8 @@
-import { basename, fmtElapsed, fmtWhen } from './format';
+import { basename } from './format';
 
 const KEYS = {
   playlist: 'sp.playlist',
+  /** legacy key — cleared once, no longer written */
   history: 'sp.history',
 };
 
@@ -24,12 +25,14 @@ function uid() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function getPlaylist() {
-  return readStore(KEYS.playlist);
+try {
+  localStorage.removeItem(KEYS.history);
+} catch {
+  // ignore
 }
 
-export function getHistory() {
-  return readStore(KEYS.history);
+export function getPlaylist() {
+  return readStore(KEYS.playlist);
 }
 
 export function upsertPlaylistItem({ videoPath, hasMeta, metaPath }) {
@@ -68,46 +71,16 @@ export function removePlaylistItem(id) {
   return next;
 }
 
-export function addHistory({ videoPath, outputPath, language, segments, model, elapsed }) {
-  if (!videoPath) return { playlist: getPlaylist(), history: getHistory() };
-  const history = getHistory().filter((x) => x.videoPath !== videoPath);
-  history.unshift({
-    id: uid(),
-    videoPath,
-    name: basename(videoPath),
-    outputPath: outputPath || `${videoPath}.sentences.json`,
-    language: language || '',
-    segments: segments ?? null,
-    model: model || '',
-    elapsed: elapsed ?? null,
-    finishedAt: Date.now(),
-  });
-  writeStore(KEYS.history, history.slice(0, 100));
-
+/** Upsert / mark playlist after a successful transcription. */
+export function markTranscribed({ videoPath, outputPath }) {
+  if (!videoPath) return getPlaylist();
   const pl = getPlaylist();
   const existing = pl.find((x) => x.videoPath === videoPath);
-  let playlist;
   if (existing) {
     existing.hasMeta = true;
+    if (outputPath) existing.metaPath = outputPath;
     writeStore(KEYS.playlist, pl);
-    playlist = pl;
-  } else {
-    playlist = upsertPlaylistItem({ videoPath, hasMeta: true, metaPath: outputPath });
+    return pl;
   }
-  return { playlist, history: history.slice(0, 100) };
-}
-
-export function removeHistoryItem(id) {
-  const next = getHistory().filter((x) => x.id !== id);
-  writeStore(KEYS.history, next);
-  return next;
-}
-
-export function formatHistoryMeta(item) {
-  const bits = [];
-  if (item.language) bits.push(item.language);
-  if (item.segments != null) bits.push(`${item.segments} 句`);
-  if (item.elapsed != null) bits.push(fmtElapsed(item.elapsed));
-  if (item.finishedAt) bits.push(fmtWhen(item.finishedAt));
-  return bits.join(' · ');
+  return upsertPlaylistItem({ videoPath, hasMeta: true, metaPath: outputPath });
 }

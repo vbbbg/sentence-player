@@ -23,7 +23,7 @@ export default function App() {
 
   const transcribe = useTranscribe({
     hideLibrary: library.hide,
-    onHistory: library.recordHistory,
+    onHistory: library.markTranscribed,
     onGoPlay: player.loadVideoFromPath,
   });
 
@@ -56,15 +56,11 @@ export default function App() {
       </div>
       <LibraryPopover
         open={library.open}
-        tab={library.tab}
-        setTab={library.setTab}
         playlist={library.playlist}
-        history={library.history}
-        currentVideoPath={player.currentVideoPath}
+        currentVideoPath={library.currentVideoPath}
         onClose={library.hide}
         onPlay={library.playItem}
         onRemovePlaylist={library.removePlaylistItem}
-        onRemoveHistory={library.removeHistoryItem}
       />
     </div>
   );
