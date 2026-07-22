@@ -28,6 +28,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openFile: () => ipcRenderer.invoke('dialog:openVideoForProcess'),
 
     /**
+     * Pick a models / processing folder and scan for Whisper model subdirs.
+     * @returns {{ dir: string, models: {id,label,path}[], error: string|null } | null}
+     */
+    openModelsDir: () => ipcRenderer.invoke('dialog:openModelsDir'),
+
+    /** Re-scan a previously chosen models folder */
+    scanModelsDir: (dirPath) => ipcRenderer.invoke('transcribe:scanModelsDir', dirPath),
+
+    /**
      * Start transcription. Returns { ok: true } or { ok: false, error }.
      * Real-time progress arrives via onProgress callbacks.
      */

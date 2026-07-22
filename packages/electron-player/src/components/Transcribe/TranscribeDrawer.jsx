@@ -8,12 +8,13 @@ export default function TranscribeDrawer({ transcribe }) {
     filePath,
     setFile,
     clearFile,
+    modelsDir,
+    availableModels,
+    modelsError,
+    openModelsDir,
+    clearModelsDir,
     model,
     setModel,
-    language,
-    setLanguage,
-    modelSource,
-    setModelSource,
     isTranscribing,
     progressVisible,
     resultVisible,
@@ -34,6 +35,8 @@ export default function TranscribeDrawer({ transcribe }) {
     const path = await getElectronAPI().transcribe.openFile();
     if (path) setFile(path);
   };
+
+  const canStart = Boolean(filePath && modelsDir && model && !isTranscribing);
 
   return (
     <div
@@ -90,45 +93,62 @@ export default function TranscribeDrawer({ transcribe }) {
 
           <div className="settings-column">
             <div className="setting-group">
+              <label>视频处理文件夹</label>
+              <div className="models-dir-row">
+                <button
+                  type="button"
+                  className="btn-secondary models-dir-btn"
+                  onClick={openModelsDir}
+                  disabled={isTranscribing}
+                >
+                  {modelsDir ? '重新选择文件夹' : '加载模型文件夹'}
+                </button>
+                {modelsDir && (
+                  <button
+                    type="button"
+                    className="btn-text models-dir-clear"
+                    title="清除"
+                    onClick={clearModelsDir}
+                    disabled={isTranscribing}
+                  >
+                    清除
+                  </button>
+                )}
+              </div>
+              {modelsDir ? (
+                <div className="models-dir-path" title={modelsDir}>{modelsDir}</div>
+              ) : (
+                <div className="models-dir-hint">
+                  选择含 <code>tiny</code> / <code>small</code> 等模型子目录的文件夹
+                </div>
+              )}
+              {modelsError && <div className="models-dir-error">{modelsError}</div>}
+            </div>
+
+            <div className="setting-group">
               <label htmlFor="model-select">Whisper 模型</label>
-              <select id="model-select" value={model} onChange={(e) => setModel(e.target.value)}>
-                <option value="tiny">Tiny — 极快，精度低</option>
-                <option value="base">Base</option>
-                <option value="small">Small — 推荐</option>
-                <option value="medium">Medium — 慢，精度高</option>
-                <option value="large-v3">Large v3 — 最精准</option>
-              </select>
-            </div>
-            <div className="setting-group">
-              <label htmlFor="lang-select">语言</label>
-              <select id="lang-select" value={language} onChange={(e) => setLanguage(e.target.value)}>
-                <option value="">自动检测</option>
-                <option value="zh">中文</option>
-                <option value="en">English</option>
-                <option value="ja">日本語</option>
-                <option value="ko">한국어</option>
-                <option value="fr">Français</option>
-                <option value="de">Deutsch</option>
-                <option value="es">Español</option>
-              </select>
-            </div>
-            <div className="setting-group">
-              <label htmlFor="model-source-select">模型下载源</label>
               <select
-                id="model-source-select"
-                value={modelSource}
-                onChange={(e) => setModelSource(e.target.value)}
+                id="model-select"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                disabled={!availableModels.length || isTranscribing}
               >
-                <option value="mirror">国内镜像（推荐）</option>
-                <option value="official">Hugging Face 官方</option>
+                {!availableModels.length ? (
+                  <option value="">先加载模型文件夹</option>
+                ) : (
+                  availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))
+                )}
               </select>
             </div>
+
             <div className="action-column">
               {!isTranscribing ? (
                 <button
                   id="btn-start-transcribe"
                   className="btn-primary btn-block"
-                  disabled={!filePath}
+                  disabled={!canStart}
                   onClick={start}
                 >
                   开始转录

@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getElectronAPI } from '../lib/electron';
 import { basename } from '../lib/format';
 
+const MODELS_DIR_KEY = 'sp.modelsDir';
+
 export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary } = {}) {
   const [open, setOpen] = useState(false);
   const [filePath, setFilePath] = useState(null);
-  const [model, setModel] = useState('small');
-  const [language, setLanguage] = useState('');
-  const [modelSource, setModelSource] = useState('mirror');
+  const [modelsDir, setModelsDir] = useState(() => localStorage.getItem(MODELS_DIR_KEY) || null);
+  const [availableModels, setAvailableModels] = useState([]);
+  const [modelsError, setModelsError] = useState(null);
+  const [model, setModel] = useState('');
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [progressVisible, setProgressVisible] = useState(false);
   const [resultVisible, setResultVisible] = useState(false);
@@ -21,6 +24,58 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
   const [resultVideoPath, setResultVideoPath] = useState(null);
   const timerRef = useRef(null);
   const startRef = useRef(null);
+
+  const applyModelsScan = useCallback((result) => {
+    if (!result) return;
+    if (result.error && !result.models?.length) {
+      setModelsDir(result.dir || null);
+      setAvailableModels([]);
+      setModel('');
+      setModelsError(result.error);
+      return;
+    }
+    setModelsDir(result.dir);
+    setAvailableModels(result.models);
+    setModelsError(result.error || null);
+    localStorage.setItem(MODELS_DIR_KEY, result.dir);
+    setModel((prev) => {
+      if (prev && result.models.some((m) => m.id === prev)) return prev;
+      const preferred = result.models.find((m) => m.id === 'small') || result.models[0];
+      return preferred?.id || '';
+    });
+  }, []);
+
+  const refreshModelsDir = useCallback(async (dir) => {
+    if (!dir) return;
+    const result = await getElectronAPI().transcribe.scanModelsDir(dir);
+    applyModelsScan(result);
+  }, [applyModelsScan]);
+
+  const openModelsDir = useCallback(async () => {
+    try {
+      const api = getElectronAPI().transcribe;
+      if (typeof api.openModelsDir !== 'function') {
+        setModelsError('接口未就绪：请关掉应用后重新运行 pnpm player:dev');
+        return;
+      }
+      const result = await api.openModelsDir();
+      if (result) applyModelsScan(result);
+    } catch (err) {
+      setModelsError(err?.message || String(err));
+    }
+  }, [applyModelsScan]);
+
+  const clearModelsDir = useCallback(() => {
+    setModelsDir(null);
+    setAvailableModels([]);
+    setModel('');
+    setModelsError(null);
+    localStorage.removeItem(MODELS_DIR_KEY);
+  }, []);
+
+  useEffect(() => {
+    if (modelsDir) refreshModelsDir(modelsDir);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- restore once on mount
 
   const stopTimer = useCallback(() => {
     if (timerRef.current) {
@@ -147,7 +202,7 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
   }, [filePath, model, onHistory, open, show, stopTimer]);
 
   const start = useCallback(async () => {
-    if (!filePath || isTranscribing) return;
+    if (!filePath || !modelsDir || !model || isTranscribing) return;
     setIsTranscribing(true);
     setProgressVisible(true);
     setResultVisible(false);
@@ -162,8 +217,7 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
     const result = await getElectronAPI().transcribe.start({
       videoPath: filePath,
       model,
-      language: language || null,
-      modelSource,
+      localModelsDir: modelsDir,
     });
     if (!result.ok) {
       stopTimer();
@@ -173,7 +227,7 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
       setPreview(`错误：${result.error || '无法启动转录进程'}`);
       setPreviewError(true);
     }
-  }, [filePath, handleProgress, isTranscribing, language, model, modelSource, startTimer, stopTimer]);
+  }, [filePath, handleProgress, isTranscribing, model, modelsDir, startTimer, stopTimer]);
 
   const cancel = useCallback(async () => {
     if (!isTranscribing) return;
@@ -220,12 +274,13 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
     filePath,
     setFile,
     clearFile,
+    modelsDir,
+    availableModels,
+    modelsError,
+    openModelsDir,
+    clearModelsDir,
     model,
     setModel,
-    language,
-    setLanguage,
-    modelSource,
-    setModelSource,
     isTranscribing,
     progressVisible,
     resultVisible,

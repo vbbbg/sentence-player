@@ -18,11 +18,20 @@ declare global {
       toMediaUrl: (absolutePath: string) => string;
       transcribe: {
         openFile: () => Promise<string | null>;
+        openModelsDir: () => Promise<{
+          dir: string;
+          models: { id: string; label: string; path: string }[];
+          error: string | null;
+        } | null>;
+        scanModelsDir: (dirPath: string) => Promise<{
+          dir: string;
+          models: { id: string; label: string; path: string }[];
+          error: string | null;
+        }>;
         start: (opts: {
           videoPath: string;
           model: string;
-          language: string | null;
-          modelSource?: string;
+          localModelsDir: string;
         }) => Promise<{ ok: boolean; error?: string }>;
         cancel: () => Promise<void>;
         onProgress: (cb: (data: any) => void) => void;

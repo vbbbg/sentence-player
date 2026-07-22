@@ -93,10 +93,67 @@ function getLocalModelsDir() {
   return null;
 }
 
-function resolveHfEndpoint(modelSource) {
-  // Default: China mirror. Official Hub is opt-in.
-  if (modelSource === 'official') return 'https://huggingface.co';
-  return 'https://hf-mirror.com';
+const MODEL_MARKERS = [
+  'model.bin',
+  'model.safetensors',
+  'config.json',
+  'tokenizer.json',
+  'vocabulary.txt',
+  'vocabulary.json',
+];
+
+const MODEL_LABELS = {
+  tiny: 'Tiny — 极快，精度低',
+  base: 'Base',
+  small: 'Small — 推荐',
+  medium: 'Medium — 慢，精度高',
+  'large-v2': 'Large v2',
+  'large-v3': 'Large v3 — 最精准',
+  large: 'Large',
+};
+
+function looksLikeModelDir(dirPath) {
+  if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) return false;
+  return MODEL_MARKERS.some((name) => fs.existsSync(path.join(dirPath, name)));
+}
+
+/** Scan a processing folder for models/<size>/ (or size/ directly). */
+function scanModelsInDir(rootDir) {
+  if (!rootDir || !fs.existsSync(rootDir)) {
+    return { dir: rootDir || null, models: [], error: '文件夹不存在' };
+  }
+
+  const collect = (base) => {
+    if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) return [];
+    return fs
+      .readdirSync(base, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .filter((d) => looksLikeModelDir(path.join(base, d.name)))
+      .map((d) => ({
+        id: d.name,
+        label: MODEL_LABELS[d.name] || d.name,
+        path: path.join(base, d.name),
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  };
+
+  let models = collect(rootDir);
+  let resolvedDir = rootDir;
+  if (!models.length) {
+    const nested = path.join(rootDir, 'models');
+    models = collect(nested);
+    if (models.length) resolvedDir = nested;
+  }
+
+  if (!models.length) {
+    return {
+      dir: rootDir,
+      models: [],
+      error: '未找到可用模型（需要含 model.bin / config.json 等的子目录）',
+    };
+  }
+
+  return { dir: resolvedDir, models, error: null };
 }
 
 function resolveDevPython() {
@@ -116,12 +173,13 @@ function resolveDevPython() {
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
-function getTranscriberCmd(videoPath, model, language, modelSource) {
+function getTranscriberCmd(videoPath, model, localModelsDir) {
   const binName = process.platform === 'win32' ? 'transcribe.exe' : 'transcribe';
   const packagedBin = path.join(process.resourcesPath, 'transcribe', binName);
   const downloadRoot = getModelCacheDir();
-  const localModelsDir = getLocalModelsDir();
-  const hfEndpoint = resolveHfEndpoint(modelSource);
+  const modelsDir = localModelsDir || getLocalModelsDir();
+  // Offline-first: still pass a mirror endpoint in case local model is incomplete.
+  const hfEndpoint = 'https://hf-mirror.com';
 
   let cmd;
   let args;
@@ -143,30 +201,33 @@ function getTranscriberCmd(videoPath, model, language, modelSource) {
     args = [script, videoPath, '--model', model, '--progress'];
   }
 
-  if (language) args.push('--language', language);
   args.push('--download-root', downloadRoot);
   args.push('--hf-endpoint', hfEndpoint);
-  if (localModelsDir) args.push('--local-models-dir', localModelsDir);
-  return { cmd, args, downloadRoot, hfEndpoint, localModelsDir };
+  if (modelsDir) args.push('--local-models-dir', modelsDir);
+  return { cmd, args, downloadRoot, hfEndpoint, localModelsDir: modelsDir };
 }
 
 // ─── IPC: Start transcription ─────────────────────────────────────────────────
 // Spawns the Python transcriber and streams JSON Lines progress to renderer.
 // Returns { ok: true } immediately; progress arrives via 'transcribe:progress' events.
-ipcMain.handle('transcribe:start', async (event, { videoPath, model, language, modelSource }) => {
+ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModelsDir }) => {
   if (transcribeProcess) {
     return { ok: false, error: '已有转录任务正在运行' };
   }
 
-  const resolved = getTranscriberCmd(videoPath, model, language, modelSource);
+  if (!localModelsDir) {
+    return { ok: false, error: '请先加载视频处理文件夹（模型目录）' };
+  }
+
+  const resolved = getTranscriberCmd(videoPath, model, localModelsDir);
   if (resolved.error) {
     return { ok: false, error: resolved.error };
   }
 
-  const { cmd, args, downloadRoot, hfEndpoint, localModelsDir } = resolved;
+  const { cmd, args, downloadRoot, hfEndpoint, localModelsDir: modelsDir } = resolved;
   console.log('[main] Spawning transcriber:', cmd, ...args);
   console.log('[main] Model cache:', downloadRoot, 'HF endpoint:', hfEndpoint);
-  console.log('[main] Local models dir:', localModelsDir || '(none)');
+  console.log('[main] Local models dir:', modelsDir || '(none)');
 
   fs.mkdirSync(downloadRoot, { recursive: true });
 
@@ -267,6 +328,25 @@ ipcMain.handle('dialog:openVideoForProcess', async () => {
 
   if (result.canceled || result.filePaths.length === 0) return null;
   return result.filePaths[0];
+});
+
+// ─── IPC: Pick / scan local Whisper models folder ────────────────────────────
+ipcMain.handle('dialog:openModelsDir', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  if (win && !win.isDestroyed()) {
+    win.focus();
+  }
+  const result = await dialog.showOpenDialog(win || undefined, {
+    title: '选择视频处理文件夹（含模型）',
+    properties: ['openDirectory'],
+    message: '请选择含 tiny / small 等模型子目录的文件夹',
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  return scanModelsInDir(result.filePaths[0]);
+});
+
+ipcMain.handle('transcribe:scanModelsDir', async (_event, dirPath) => {
+  return scanModelsInDir(dirPath);
 });
 
 // ─── IPC: Load video by path — no dialog (used by "Go Play" button) ───────────

@@ -953,6 +953,44 @@ html, body {
 .setting-group select:focus {
   border-color: var(--border-active);
 }
+.setting-group select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.models-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.models-dir-btn {
+  flex: 1;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.models-dir-clear {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.models-dir-path {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.models-dir-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.models-dir-hint code {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.models-dir-error {
+  font-size: 12px;
+  color: #f87171;
+}
 .action-group {
   display: flex;
   gap: 8px;
