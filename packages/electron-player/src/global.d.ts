@@ -26,6 +26,17 @@ declare global {
       loadVideo: (videoPath: string, opts?: VideoLoadOpts) => Promise<VideoPayload>;
       openVideo: () => Promise<VideoPayload>;
       getVersion: () => Promise<string>;
+      getPaths: () => Promise<{
+        userData: string;
+        transcriptCache: string;
+        appState: string;
+        isPackaged: boolean;
+        appName: string;
+      }>;
+      appState: {
+        get: (key: string) => unknown;
+        set: (key: string, value: unknown) => boolean;
+      };
       toMediaUrl: (absolutePath: string) => string;
       transcript: {
         delete: (metaPath: string) => Promise<{ ok: boolean; deleted?: boolean; error?: string }>;

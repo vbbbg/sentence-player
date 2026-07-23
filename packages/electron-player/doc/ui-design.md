@@ -177,9 +177,12 @@
 ## 13. 转录缓存（实现约定）
 
 - 转录结果写在 Electron `userData/transcript-cache/<sha1(videoPath)>/<model>.sentences.json`，**不**再默认写在视频旁。
+- 播放列表 / 任务记录写在 `userData/app-state/*.json`（关闭应用后仍保留；会从旧 localStorage 迁移一次）。
+- `userData` 固定为 Application Support / AppData 下的 `Sentence Player`（若存在旧目录 `electron-player` 会自动迁移）；启动日志打印解析后的路径。
 - 同一视频、不同模型各有一份缓存；播放列表按 **视频路径 + 模型** 分行。
 - 再次转录同一视频+模型时复用已有缓存（UI 可显示「已复用」）。
-- 从播放列表**移除**条目时，只去掉列表行（localStorage），**不**删除任何缓存文件；之后打开同一视频仍可自动匹配到已有字幕。
+- 从播放列表**移除**条目时，只去掉列表行，**不**删除任何缓存文件；之后打开同一视频仍可自动匹配到已有字幕。
+- 退出应用时**不会**清理 `transcript-cache` / `app-state`。
 - 打开视频且未指定模型时的自动匹配顺序：显式 `metaPath` → 显式 `model` → 优先内置 `small`（若该视频有缓存）→ 否则取最近修改的缓存 → 最后兼容视频旁旧版 sidecar（只读）。
 - 当前视频若有多份模型缓存，底栏可用字幕选择器手动切换（只换句子，不重载视频、不重新转录）。
 - 对用户文案仍避免暴露 `.sentences.json` / 缓存路径等技术名。

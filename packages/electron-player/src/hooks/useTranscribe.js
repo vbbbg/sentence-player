@@ -4,6 +4,8 @@ import { basename } from '../lib/format';
 
 const MODELS_DIR_KEY = 'sp.modelsDir';
 const JOBS_KEY = 'sp.transcribeJobs';
+const APP_STATE_JOBS = 'transcribeJobs';
+const APP_STATE_MODELS_DIR = 'modelsDir';
 const JOBS_LIMIT = 50;
 
 function uid() {
@@ -17,42 +19,114 @@ function formatElapsed(ms) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function hasAppState() {
+  try {
+    const api = getElectronAPI();
+    return !!(api.appState && typeof api.appState.get === 'function');
+  } catch {
+    return false;
+  }
+}
+
+function normalizeJobs(data) {
+  if (!Array.isArray(data)) return [];
+  return data.slice(0, JOBS_LIMIT).map((job) => {
+    if (job.status === 'running' || job.status === 'queued') {
+      return {
+        ...job,
+        status: 'cancelled',
+        statusText: '已中断',
+        preview: '应用重启，未完成的任务已中断',
+        previewError: false,
+        percent: job.percent || 0,
+      };
+    }
+    return job;
+  });
+}
+
 function loadPersistedJobs() {
   try {
+    if (hasAppState()) {
+      const fromDisk = getElectronAPI().appState.get(APP_STATE_JOBS);
+      if (Array.isArray(fromDisk)) return normalizeJobs(fromDisk);
+      // Migrate legacy localStorage once.
+      const raw = localStorage.getItem(JOBS_KEY);
+      if (raw) {
+        const legacy = normalizeJobs(JSON.parse(raw));
+        getElectronAPI().appState.set(APP_STATE_JOBS, legacy);
+        try {
+          localStorage.removeItem(JOBS_KEY);
+        } catch {
+          // ignore
+        }
+        return legacy;
+      }
+      return [];
+    }
     const raw = localStorage.getItem(JOBS_KEY);
     if (!raw) return [];
-    const data = JSON.parse(raw);
-    if (!Array.isArray(data)) return [];
-    return data.slice(0, JOBS_LIMIT).map((job) => {
-      if (job.status === 'running' || job.status === 'queued') {
-        return {
-          ...job,
-          status: 'cancelled',
-          statusText: '已中断',
-          preview: '应用重启，未完成的任务已中断',
-          previewError: false,
-          percent: job.percent || 0,
-        };
-      }
-      return job;
-    });
+    return normalizeJobs(JSON.parse(raw));
   } catch {
     return [];
   }
 }
 
 function persistJobs(jobs) {
+  const capped = jobs.slice(0, JOBS_LIMIT);
   try {
-    localStorage.setItem(JOBS_KEY, JSON.stringify(jobs.slice(0, JOBS_LIMIT)));
+    if (hasAppState()) {
+      getElectronAPI().appState.set(APP_STATE_JOBS, capped);
+    }
+    localStorage.setItem(JOBS_KEY, JSON.stringify(capped));
   } catch {
     // ignore quota / private mode
+  }
+}
+
+function loadPersistedModelsDir() {
+  try {
+    if (hasAppState()) {
+      const settings = getElectronAPI().appState.get(APP_STATE_MODELS_DIR);
+      // Stored as `{ modelsDir }` so we can tell "cleared" from "never written".
+      if (settings && typeof settings === 'object' && 'modelsDir' in settings) {
+        const dir = settings.modelsDir;
+        return typeof dir === 'string' && dir ? dir : null;
+      }
+      const legacy = localStorage.getItem(MODELS_DIR_KEY);
+      if (legacy) {
+        getElectronAPI().appState.set(APP_STATE_MODELS_DIR, { modelsDir: legacy });
+        try {
+          localStorage.removeItem(MODELS_DIR_KEY);
+        } catch {
+          // ignore
+        }
+        return legacy;
+      }
+      return null;
+    }
+    return localStorage.getItem(MODELS_DIR_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function persistModelsDir(dir) {
+  try {
+    if (hasAppState()) {
+      getElectronAPI().appState.set(APP_STATE_MODELS_DIR, { modelsDir: dir || null });
+    }
+    if (dir) localStorage.setItem(MODELS_DIR_KEY, dir);
+    else localStorage.removeItem(MODELS_DIR_KEY);
+  } catch {
+    // ignore
   }
 }
 
 export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary } = {}) {
   const [open, setOpen] = useState(false);
   const [filePath, setFilePath] = useState(null);
-  const [modelsDir, setModelsDir] = useState(() => localStorage.getItem(MODELS_DIR_KEY) || null);
+  const [modelsDir, setModelsDir] = useState(() => loadPersistedModelsDir());
   const [availableModels, setAvailableModels] = useState([]);
   const [modelsError, setModelsError] = useState(null);
   const [model, setModel] = useState('');
@@ -104,15 +178,14 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
       setAvailableModels([]);
       setModel('');
       setModelsError(result.error || '没有可用模型');
-      localStorage.removeItem(MODELS_DIR_KEY);
+      persistModelsDir(null);
       return;
     }
 
     setModelsDir(userDir);
     setAvailableModels(models);
     setModelsError(null);
-    if (userDir) localStorage.setItem(MODELS_DIR_KEY, userDir);
-    else localStorage.removeItem(MODELS_DIR_KEY);
+    persistModelsDir(userDir);
 
     setModel((prev) => {
       if (prev && models.some((m) => m.id === prev)) return prev;
@@ -145,14 +218,14 @@ export function useTranscribe({ onHistory, onGoPlay, onOpenChange, hideLibrary }
 
   const clearModelsDir = useCallback(() => {
     // Only drop the extra user folder; built-in Small remains.
-    localStorage.removeItem(MODELS_DIR_KEY);
+    persistModelsDir(null);
     setModelsDir(null);
     setModelsError(null);
     void refreshModelsDir(null);
   }, [refreshModelsDir]);
 
   useEffect(() => {
-    const saved = localStorage.getItem(MODELS_DIR_KEY);
+    const saved = loadPersistedModelsDir();
     void refreshModelsDir(saved || null);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- restore once on mount
 

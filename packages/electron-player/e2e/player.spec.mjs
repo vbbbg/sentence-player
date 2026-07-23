@@ -198,6 +198,85 @@ test('keeps transcript cache after playlist remove and allows model switch', asy
   }
 });
 
+test('persists transcript-cache and playlist across quit/relaunch', async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-e2e-persist-'));
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-e2e-ud-'));
+  const videoCopy = path.join(workDir, 'clip.mp4');
+  fs.copyFileSync(sampleVideo, videoCopy);
+
+  let session = await launchApp({
+    videoPath: videoCopy,
+    modelsDir,
+    userData,
+    retainUserData: true,
+  });
+  try {
+    const { page } = session;
+
+    const paths = await page.evaluate(async () => window.electronAPI.getPaths());
+    expect(paths.userData).toBe(userData);
+    expect(String(paths.transcriptCache)).toContain('transcript-cache');
+    expect(path.normalize(paths.transcriptCache)).toBe(
+      path.normalize(path.join(userData, 'transcript-cache')),
+    );
+
+    await page.click('#btn-show-transcribe');
+    await page.click('#drop-zone');
+    await expect(page.locator('#btn-start-transcribe')).toBeEnabled({ timeout: 10_000 });
+    await page.click('#btn-start-transcribe');
+    await expect(page.locator('.task-item.status-done')).toBeVisible({ timeout: 15_000 });
+
+    const cacheRoot = path.join(userData, 'transcript-cache');
+    const cachedFiles = fs.readdirSync(cacheRoot, { recursive: true })
+      .filter((name) => String(name).endsWith('.sentences.json'));
+    expect(cachedFiles.length).toBeGreaterThanOrEqual(1);
+
+    const playlistFile = path.join(userData, 'app-state', 'playlist.json');
+    expect(fs.existsSync(playlistFile)).toBe(true);
+    const playlist = JSON.parse(fs.readFileSync(playlistFile, 'utf-8'));
+    expect(Array.isArray(playlist)).toBe(true);
+    expect(playlist.length).toBeGreaterThanOrEqual(1);
+
+    // Quit without wiping userData — simulates "安装后关闭".
+    await session.close({ deleteUserData: false });
+    session = null;
+
+    expect(fs.existsSync(path.join(cacheRoot, cachedFiles[0]))).toBe(true);
+    expect(fs.existsSync(playlistFile)).toBe(true);
+
+    session = await launchApp({
+      videoPath: videoCopy,
+      modelsDir,
+      userData,
+      retainUserData: true,
+    });
+
+    // Disk cache still used (reuse, no second write).
+    await session.page.click('#btn-show-transcribe');
+    await session.page.click('#drop-zone');
+    await expect(session.page.locator('#btn-start-transcribe')).toBeEnabled({ timeout: 10_000 });
+    await session.page.click('#btn-start-transcribe');
+    await expect(
+      session.page.locator('.task-item.status-done .task-item-status').first(),
+    ).toHaveText('已复用', { timeout: 15_000 });
+
+    // Playlist must survive quit/relaunch via userData/app-state (not only localStorage).
+    const playlistAfter = JSON.parse(
+      fs.readFileSync(path.join(userData, 'app-state', 'playlist.json'), 'utf-8'),
+    );
+    expect(playlistAfter.some((row) => String(row.name).includes('clip.mp4'))).toBe(true);
+    expect(playlistAfter.some((row) => row.model === 'small' && row.hasMeta)).toBe(true);
+
+    const fromApi = await session.page.evaluate(() => window.electronAPI.appState.get('playlist'));
+    expect(Array.isArray(fromApi)).toBe(true);
+    expect(fromApi.some((row) => String(row.name).includes('clip.mp4'))).toBe(true);
+  } finally {
+    if (session) await session.close({ deleteUserData: true });
+    else fs.rmSync(userData, { recursive: true, force: true });
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
 test('jumps to next/previous sentence', async () => {
   if (!fs.existsSync(sampleMeta)) {
     throw new Error(`Missing ${sampleMeta}; run pnpm prepare:e2e`);

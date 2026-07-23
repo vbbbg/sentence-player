@@ -6,19 +6,63 @@ const KEYS = {
   history: 'sp.history',
 };
 
-function readStore(key) {
+const APP_STATE_PLAYLIST = 'playlist';
+
+function hasAppState() {
+  return typeof window !== 'undefined'
+    && window.electronAPI
+    && window.electronAPI.appState
+    && typeof window.electronAPI.appState.get === 'function';
+}
+
+function readLocal(key) {
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return [];
-    const data = JSON.parse(raw);
-    return Array.isArray(data) ? data : [];
+    if (!raw) return null;
+    return JSON.parse(raw);
   } catch {
-    return [];
+    return null;
   }
 }
 
+function writeLocal(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+function readStore(key) {
+  if (key === KEYS.playlist && hasAppState()) {
+    const fromDisk = window.electronAPI.appState.get(APP_STATE_PLAYLIST);
+    if (Array.isArray(fromDisk)) return fromDisk;
+    // One-time migrate from older localStorage-backed playlists.
+    const legacy = readLocal(KEYS.playlist);
+    if (Array.isArray(legacy) && legacy.length) {
+      window.electronAPI.appState.set(APP_STATE_PLAYLIST, legacy);
+      try {
+        localStorage.removeItem(KEYS.playlist);
+      } catch {
+        // ignore
+      }
+      return legacy;
+    }
+    return [];
+  }
+
+  const data = readLocal(key);
+  return Array.isArray(data) ? data : [];
+}
+
 function writeStore(key, list) {
-  localStorage.setItem(key, JSON.stringify(list));
+  if (key === KEYS.playlist && hasAppState()) {
+    window.electronAPI.appState.set(APP_STATE_PLAYLIST, list);
+    // Keep a best-effort localStorage mirror for older builds / debugging.
+    writeLocal(key, list);
+    return;
+  }
+  writeLocal(key, list);
 }
 
 function uid() {

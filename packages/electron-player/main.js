@@ -7,9 +7,125 @@ const { spawn } = require('child_process');
 
 const isE2E = process.env.SP_E2E === '1' || process.argv.includes('--e2e');
 
-// Isolate e2e runs from the developer's real userData (playlist, jobs, models).
-if (isE2E && process.env.SP_E2E_USER_DATA) {
-  app.setPath('userData', process.env.SP_E2E_USER_DATA);
+/**
+ * Stable userData folder name. Must NOT follow Electron's default
+ * (package.json `name` vs top-level `productName` vs CFBundleName), which can
+ * silently switch folders between unpackaged / packaged / OS builds and look
+ * like "cache disappeared after quit".
+ *
+ * Prefer the product-facing name; migrate from older `electron-player` if needed.
+ */
+const STABLE_USER_DATA_NAME = 'Sentence Player';
+const LEGACY_USER_DATA_NAMES = ['electron-player'];
+
+function dirHasAppData(dir) {
+  if (!dir || !fs.existsSync(dir)) return false;
+  try {
+    return (
+      fs.existsSync(path.join(dir, 'transcript-cache'))
+      || fs.existsSync(path.join(dir, 'app-state'))
+      || fs.existsSync(path.join(dir, 'Local Storage'))
+      || fs.existsSync(path.join(dir, 'whisper-models'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function configureUserDataPath() {
+  // Isolate e2e runs from the developer's real userData (playlist, jobs, models).
+  if (isE2E && process.env.SP_E2E_USER_DATA) {
+    app.setPath('userData', process.env.SP_E2E_USER_DATA);
+    return;
+  }
+
+  const appData = app.getPath('appData');
+  const target = path.join(appData, STABLE_USER_DATA_NAME);
+
+  for (const legacyName of LEGACY_USER_DATA_NAMES) {
+    const legacy = path.join(appData, legacyName);
+    if (legacy === target) continue;
+    if (!dirHasAppData(legacy)) continue;
+    if (dirHasAppData(target)) {
+      // Both exist — keep target; leave legacy in place for manual recovery.
+      console.warn(
+        '[main] Found legacy userData at',
+        legacy,
+        'but also',
+        target,
+        '— using the stable path. Legacy left untouched.',
+      );
+      break;
+    }
+    try {
+      fs.renameSync(legacy, target);
+      console.log('[main] Migrated userData:', legacy, '->', target);
+    } catch (err) {
+      // Folder locked / cross-device: stay on legacy so we never drop data.
+      console.warn(
+        '[main] Could not migrate userData to stable path, keeping legacy:',
+        err.message || err,
+      );
+      app.setPath('userData', legacy);
+      return;
+    }
+    break;
+  }
+
+  app.setPath('userData', target);
+}
+
+configureUserDataPath();
+
+function getAppStateDir() {
+  return path.join(app.getPath('userData'), 'app-state');
+}
+
+function appStatePath(key) {
+  const safe = String(key || '').replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!safe) throw new Error('invalid app-state key');
+  return path.join(getAppStateDir(), `${safe}.json`);
+}
+
+function readAppState(key, fallback = null) {
+  const filePath = appStatePath(key);
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch (err) {
+    console.error('[main] Failed to read app-state:', key, err.message || err);
+    return fallback;
+  }
+}
+
+function writeAppState(key, value) {
+  const filePath = appStatePath(key);
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf-8');
+    fs.renameSync(tmp, filePath);
+    return { ok: true };
+  } catch (err) {
+    console.error('[main] Failed to write app-state:', key, err.message || err);
+    return { ok: false, error: err.message || String(err) };
+  }
+}
+
+function logPersistencePaths() {
+  const userData = app.getPath('userData');
+  const transcriptCache = path.join(userData, 'transcript-cache');
+  const appState = getAppStateDir();
+  console.log(
+    '[main] Persistence:',
+    JSON.stringify({
+      isPackaged: app.isPackaged,
+      appName: app.getName(),
+      userData,
+      transcriptCache,
+      appState,
+    }),
+  );
 }
 
 // Privileged custom scheme for local video. Path goes in ?p= so /Users/...
@@ -369,6 +485,8 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  logPersistencePaths();
+
   protocol.handle('media', (request) => {
     try {
       const filePath = playableUrlToPath(request.url);
@@ -391,7 +509,8 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  // Kill any running transcription when app exits
+  // Kill any running transcription when app exits.
+  // Never delete transcript-cache / app-state / userData on quit.
   if (transcribeProcess) {
     transcribeProcess.kill('SIGTERM');
     transcribeProcess = null;
@@ -990,3 +1109,26 @@ ipcMain.handle('dialog:openVideo', async () => {
 
 // ─── IPC: Get app version ─────────────────────────────────────────────────────
 ipcMain.handle('app:version', () => app.getVersion());
+
+// ─── IPC: Durable app state (playlist / jobs / settings) under userData ───────
+// Prefer these over renderer localStorage: file:// origins can differ between
+// DMG vs /Applications (or install dir changes), making localStorage look empty.
+ipcMain.on('appState:get', (event, key) => {
+  try {
+    event.returnValue = { ok: true, value: readAppState(key, null) };
+  } catch (err) {
+    event.returnValue = { ok: false, error: err.message || String(err), value: null };
+  }
+});
+
+ipcMain.on('appState:set', (event, key, value) => {
+  event.returnValue = writeAppState(key, value);
+});
+
+ipcMain.handle('app:paths', () => ({
+  userData: app.getPath('userData'),
+  transcriptCache: getTranscriptCacheRoot(),
+  appState: getAppStateDir(),
+  isPackaged: app.isPackaged,
+  appName: app.getName(),
+}));

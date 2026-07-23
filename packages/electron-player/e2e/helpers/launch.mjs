@@ -22,7 +22,8 @@ function resolveElectronBinary() {
 }
 
 function buildEnv(overrides = {}) {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-e2e-'));
+  const userData = overrides.userData
+    || fs.mkdtempSync(path.join(os.tmpdir(), 'sp-e2e-'));
   const env = { ...process.env, ...overrides.env };
   // Cursor/IDE shells often set this; it breaks real Electron windows.
   delete env.ELECTRON_RUN_AS_NODE;
@@ -41,6 +42,7 @@ async function launchOnce(overrides = {}) {
   }
 
   const { env, userData } = buildEnv(overrides);
+  const retainUserData = !!overrides.retainUserData;
   const app = await electron.launch({
     executablePath: resolveElectronBinary(),
     args: [packageRoot, '--e2e'],
@@ -67,7 +69,9 @@ async function launchOnce(overrides = {}) {
       title: document.title,
     })).catch(() => ({}));
     await app.close().catch(() => {});
-    fs.rmSync(userData, { recursive: true, force: true });
+    if (!retainUserData) {
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
     const err = new Error(
       `electronAPI missing after launch (url=${diag.url}, hasAPI=${diag.hasAPI}). `
       + 'Often caused by macOS Gatekeeper after clearing Electron xattrs — retrying once.',
@@ -80,9 +84,12 @@ async function launchOnce(overrides = {}) {
     app,
     page,
     userData,
-    async close() {
+    async close({ deleteUserData } = {}) {
       await app.close().catch(() => {});
-      fs.rmSync(userData, { recursive: true, force: true });
+      const shouldDelete = deleteUserData ?? !retainUserData;
+      if (shouldDelete) {
+        fs.rmSync(userData, { recursive: true, force: true });
+      }
     },
   };
 }
@@ -90,6 +97,8 @@ async function launchOnce(overrides = {}) {
 /**
  * Launch Electron with SP_E2E mocks (dialogs + fake transcription).
  * Loads the built renderer (no Vite). Retries once if preload fails to bind.
+ *
+ * @param {{ userData?: string, retainUserData?: boolean, videoPath?: string, modelsDir?: string, mockTranscribe?: boolean, env?: Record<string,string> }} [overrides]
  */
 export async function launchApp(overrides = {}) {
   try {

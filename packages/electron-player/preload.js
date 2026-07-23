@@ -1,5 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+/** Sync durable store under userData/app-state (survives quit; not tied to file:// origin). */
+function appStateGet(key) {
+  const res = ipcRenderer.sendSync('appState:get', key);
+  if (res && res.ok) return res.value;
+  return null;
+}
+
+function appStateSet(key, value) {
+  const res = ipcRenderer.sendSync('appState:set', key, value);
+  return !!(res && res.ok);
+}
+
 contextBridge.exposeInMainWorld('electronAPI', {
   // ── Player Tab ────────────────────────────────────────────────────────────
 
@@ -19,6 +31,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   /** Get app version string */
   getVersion: () => ipcRenderer.invoke('app:version'),
+
+  /** Resolved persistence paths (for diagnostics). */
+  getPaths: () => ipcRenderer.invoke('app:paths'),
+
+  /**
+   * Durable key/value JSON under userData/app-state.
+   * Sync API so existing playlist/job helpers stay simple.
+   */
+  appState: {
+    get: appStateGet,
+    set: appStateSet,
+  },
 
   /**
    * Convert an absolute local path to a media:// URL for <video src>.

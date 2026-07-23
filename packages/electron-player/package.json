@@ -1,5 +1,6 @@
 {
   "name": "electron-player",
+  "productName": "Sentence Player",
   "version": "1.0.0",
   "description": "Sentence-aware Electron video player",
   "main": "main.js",
