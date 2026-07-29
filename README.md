@@ -42,10 +42,29 @@ pnpm install
 pnpm player:dev
 
 # Package desktop app (bundles Whisper binary; customers need no Python)
-pnpm build
+pnpm build:mac    # on macOS
+pnpm build:linux  # on Linux
+pnpm build:win    # on Windows (see below)
 ```
 
-> First `pnpm build` / `pnpm build:mac` will compile the Whisper CLI via PyInstaller (one-time, large download). Output: `packages/electron-player/dist/`.
+> First package build compiles the Whisper CLI via PyInstaller (one-time, large download). Output: `packages/electron-player/dist/`.
+
+> **Windows installs must be built on Windows.** PyInstaller cannot cross-compile. Running `pnpm build:win` on a Mac packages a macOS `transcribe` binary; the Windows app expects `resources/transcribe/transcribe.exe` and fails transcription with errors like `找不到转录程序: …\transcribe.exe`.
+
+### Build Windows installer (on a Windows machine)
+
+```powershell
+pnpm install
+pnpm --dir packages/whisper-transcriber run download:models:small
+pnpm --dir packages/whisper-transcriber run build:bin:win   # → dist/transcribe/transcribe.exe
+pnpm --filter electron-player run build:renderer
+pnpm --filter electron-player run assert:bin:win
+pnpm --filter electron-player exec electron-builder --win
+# Or simply (same machine): pnpm build:win
+```
+
+Verify: open the installed app, start a transcription, and check the main-process log for  
+`Spawning transcriber: …\resources\transcribe\transcribe.exe` and a local models dir under `…\resources\models`.
 
 > 国内用户：先下载模型到本地再打包/使用：
 > `cd packages/whisper-transcriber && bash ./download-models.sh small`

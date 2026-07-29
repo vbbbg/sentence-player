@@ -697,9 +697,13 @@ function resolveDevPython() {
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
-function getTranscriberCmd(videoPath, model, localModelsDir, outputPath) {
+function getPackagedTranscribeBin() {
   const binName = process.platform === 'win32' ? 'transcribe.exe' : 'transcribe';
-  const packagedBin = path.join(process.resourcesPath, 'transcribe', binName);
+  return path.join(process.resourcesPath, 'transcribe', binName);
+}
+
+function getTranscriberCmd(videoPath, model, localModelsDir, outputPath) {
+  const packagedBin = getPackagedTranscribeBin();
   const downloadRoot = getModelCacheDir();
   const modelsDir = localModelsDir || getLocalModelsDir();
   // Offline-first: still pass a mirror endpoint in case local model is incomplete.
@@ -710,8 +714,25 @@ function getTranscriberCmd(videoPath, model, localModelsDir, outputPath) {
 
   if (app.isPackaged) {
     if (!fs.existsSync(packagedBin)) {
+      const altUnix = path.join(process.resourcesPath, 'transcribe', 'transcribe');
+      const altWin = path.join(process.resourcesPath, 'transcribe', 'transcribe.exe');
+      const dir = path.join(process.resourcesPath, 'transcribe');
+      let listing = '(目录不存在)';
+      try {
+        if (fs.existsSync(dir)) listing = fs.readdirSync(dir).slice(0, 12).join(', ') || '(空)';
+      } catch {
+        listing = '(无法读取)';
+      }
+      // Common failure: macOS/Linux build:bin shipped into a Windows installer (no .exe).
+      if (process.platform === 'win32' && fs.existsSync(altUnix) && !fs.existsSync(altWin)) {
+        return {
+          error:
+            `找不到转录程序: ${packagedBin}（安装包里是 Unix 版 transcribe，不是 transcribe.exe）。`
+            + '请在 Windows 本机重新执行 build:bin 后再打包。',
+        };
+      }
       return {
-        error: '应用缺少转录组件，请重新安装完整安装包。',
+        error: `找不到转录程序: ${packagedBin}（resources 内容: ${listing}）。请重新安装完整安装包。`,
       };
     }
     cmd = packagedBin;
@@ -867,7 +888,13 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
   // Prefer job-provided root (per selected model); fall back to built-in models root.
   const modelsRoot = localModelsDir || getLocalModelsDir();
   if (!modelsRoot) {
-    return { ok: false, error: '找不到模型目录（内置 Small 未安装）' };
+    const expected = app.isPackaged
+      ? path.join(process.resourcesPath, 'models')
+      : path.join(__dirname, '..', 'whisper-transcriber', 'models');
+    return {
+      ok: false,
+      error: `找不到模型目录（内置 Small 未安装）。期望路径: ${expected}`,
+    };
   }
   if (!model) {
     return { ok: false, error: '请选择模型' };
@@ -904,13 +931,17 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
   }
 
   const { cmd, args, downloadRoot, hfEndpoint, localModelsDir: modelsDir } = resolved;
-  console.log('[main] Spawning transcriber:', cmd, ...args);
+  console.log('[main] resourcesPath:', process.resourcesPath);
+  console.log('[main] Spawning transcriber:', cmd);
+  console.log('[main] Args:', args);
   console.log('[main] Model cache:', downloadRoot, 'HF endpoint:', hfEndpoint);
   console.log('[main] Local models dir:', modelsDir || '(none)');
   console.log('[main] Transcript output:', outputPath);
 
   fs.mkdirSync(downloadRoot, { recursive: true });
 
+  // Pass args as an array (shell: false) so paths with spaces
+  // (e.g. C:\Program Files\...) need no extra quoting.
   const child = spawn(cmd, args, {
     env: {
       ...process.env,
@@ -920,6 +951,8 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
     },
     // onedir PyInstaller binary resolves libs relative to its own folder
     cwd: path.dirname(cmd),
+    windowsHide: true,
+    shell: false,
   });
   transcribeProcess = child;
 
@@ -978,8 +1011,8 @@ ipcMain.handle('transcribe:start', async (event, { videoPath, model, localModels
     let message = err.message;
     if (err.code === 'ENOENT') {
       message = app.isPackaged
-        ? '无法启动转录组件，安装包可能不完整，请重新安装。'
-        : `无法启动转录进程: ${cmd}`;
+        ? `找不到转录程序或依赖: ${cmd}（ENOENT）。安装包可能缺少 transcribe.exe / _internal，请在目标系统重新打包。`
+        : `找不到转录进程: ${cmd}`;
     }
     markFinished({ type: 'error', message });
   });

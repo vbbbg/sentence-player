@@ -13,11 +13,14 @@
     "build:renderer": "vite build",
     "prepare:e2e": "node ./e2e/prepare-fixtures.mjs",
     "test:e2e": "pnpm prepare:e2e && pnpm build:renderer && node ./scripts/ensure-electron.js && node ./scripts/run-e2e.js",
-    "prebuild": "pnpm --dir ../whisper-transcriber run download:models:small && pnpm build:renderer && pnpm --dir ../whisper-transcriber run build:bin",
+    "prebuild": "pnpm --dir ../whisper-transcriber run download:models:small && pnpm build:renderer",
+    "assert:bin:mac": "node ./scripts/assert-transcribe-bin.js mac",
+    "assert:bin:win": "node ./scripts/assert-transcribe-bin.js win",
+    "assert:bin:linux": "node ./scripts/assert-transcribe-bin.js linux",
     "build": "electron-builder",
-    "build:mac": "pnpm prebuild && electron-builder --mac",
-    "build:win": "pnpm prebuild && electron-builder --win",
-    "build:linux": "pnpm prebuild && electron-builder --linux"
+    "build:mac": "pnpm prebuild && node ./scripts/ensure-transcribe-bin.js mac && electron-builder --mac",
+    "build:win": "pnpm prebuild && node ./scripts/ensure-transcribe-bin.js win && electron-builder --win",
+    "build:linux": "pnpm prebuild && node ./scripts/ensure-transcribe-bin.js linux && electron-builder --linux"
   },
   "keywords": [
     "video",

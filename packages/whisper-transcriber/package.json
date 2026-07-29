@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build:bin": "bash ./build-bin.sh",
+    "build:bin:win": "powershell -NoProfile -ExecutionPolicy Bypass -File ./build-bin.ps1",
     "download:models": "bash ./download-models.sh",
     "download:models:small": "bash ./download-models.sh small"
   }

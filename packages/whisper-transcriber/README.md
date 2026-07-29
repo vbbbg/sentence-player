@@ -32,6 +32,17 @@ bash ./download-models.sh small
 
 开发模式请使用 `.venv-build`（运行过一次 `build-bin.sh` 即可），否则会报 `faster-whisper not installed`。
 
+## Packaged binary (`build:bin`)
+
+PyInstaller **cannot cross-compile**. Build the binary on the same OS you package for:
+
+| Host OS | Output | Command |
+|---------|--------|---------|
+| macOS / Linux | `dist/transcribe/transcribe` | `pnpm run build:bin` |
+| Windows | `dist/transcribe/transcribe.exe` + `_internal/` | `pnpm run build:bin` (Git Bash) or `pnpm run build:bin:win` |
+
+Do **not** run `pnpm build:win` on a Mac after a Mac `build:bin` — the installer would ship a Mach-O binary while the Windows app looks for `transcribe.exe`, and transcription fails with path-not-found errors (e.g. `找不到转录程序: …\transcribe.exe`).
+
 ## Usage
 
 ```bash
@@ -42,7 +53,7 @@ python transcribe.py video.mp4
 python transcribe.py lecture.mp4 --model base --language en
 
 # Custom output path
-python transcribe.py video.mp4 --output metadata.json
+python transcribe.py lecture.mp4 --output metadata.json
 ```
 
 ## Output Format
